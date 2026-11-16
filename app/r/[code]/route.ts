@@ -1,4 +1,5 @@
 import { after, type NextRequest } from "next/server";
+import { crawlerLandingPage, isLinkCrawler } from "@/lib/link-preview";
 import { prisma } from "@/lib/prisma";
 import { hashVisitor, influencerStoreUrls, parseUserAgent, prefersAppStore } from "@/lib/tracking";
 
@@ -58,6 +59,13 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/r/[code]">) 
 
   // Straight to the store, tagged with this influencer's UTM campaign.
   const stores = influencerStoreUrls(link.influencer, link.code);
+
+  // Only the Meta ads link (/r/meta): crawlers (Meta's ad reviewer above all) get a web page
+  // instead of a store redirect, otherwise Meta treats the link as an "App URL" that only
+  // App Installs campaigns accept. Every other link keeps redirecting straight to the store.
+  if (link.code.toLowerCase() === "meta" && isLinkCrawler(ua)) {
+    return crawlerLandingPage({ url: request.nextUrl.href, androidUrl: stores.android, iosUrl: stores.ios });
+  }
 
   return new Response(null, {
     status: 302,
