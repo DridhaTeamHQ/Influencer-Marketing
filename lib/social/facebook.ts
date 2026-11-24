@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { routes } from "@/lib/routes";
 import { imageUrl } from "@/lib/social/instagram";
+import { clearSnapshots } from "@/lib/social/snapshots";
 import { decrypt, encrypt } from "@/lib/social/token-crypto";
 import { isoDay, mapLimit, missingEnv } from "@/lib/stores/shared";
 
@@ -144,6 +145,8 @@ export async function completeSignIn(origin: string, code: string) {
     create: { platform: PLATFORM, ...data },
     update: { ...data, connectedAt: new Date() },
   });
+  // It may be another Page; don't show the old one's saved numbers.
+  await clearSnapshots(PLATFORM);
 }
 
 export function getConnection() {
@@ -154,6 +157,7 @@ export function getConnection() {
 export async function disconnect() {
   cached = null;
   await prisma.socialConnection.deleteMany({ where: { platform: PLATFORM } });
+  await clearSnapshots(PLATFORM);
 }
 
 async function markError(message: string) {
@@ -419,24 +423,33 @@ export async function getPosts(count = 25): Promise<Post[]> {
 
 export type DayPoint = { date: string; reach: number; newFollowers: number | null };
 
-export type FacebookReport = {
+/** The parts of the page that don't depend on the dates. */
+export type FacebookAccount = { page: Page; posts: Post[] };
+
+/** One date range's insights. */
+export type FacebookInsights = {
   totals: Totals;
   prev: Totals;
   available: Available;
   daily: DayPoint[];
-  posts: Post[];
 };
 
-/** Everything the Facebook page shows for one date range. Insights fall back to empty instead of failing the page. */
-export async function getFacebookReport(
+export type FacebookReport = FacebookInsights & { posts: Post[] };
+
+export async function getFacebookAccount(): Promise<FacebookAccount> {
+  const [page, posts] = await Promise.all([getPage(), getPosts()]);
+  return { page, posts };
+}
+
+/** Insights fall back to empty instead of failing the page. */
+export async function getFacebookInsights(
   range: { from: string; to: string; prevFrom: string; prevTo: string },
   days: string[],
-): Promise<FacebookReport> {
+): Promise<FacebookInsights> {
   const empty = { totals: zeroTotals(), available: {} as Available, pick: () => null };
-  const [current, prev, posts] = await Promise.all([
+  const [current, prev] = await Promise.all([
     totals(range.from, range.to).catch(() => empty),
     totals(range.prevFrom, range.prevTo).catch(() => empty),
-    getPosts(),
   ]);
   const reach = current.pick("reach");
   const follows = current.pick("follows");
@@ -449,6 +462,5 @@ export async function getFacebookReport(
       reach: reach?.get(date) ?? 0,
       newFollowers: follows ? (follows.get(date) ?? 0) : null,
     })),
-    posts,
   };
 }

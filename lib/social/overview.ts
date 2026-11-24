@@ -1,6 +1,7 @@
 import { routes } from "@/lib/routes";
 import * as facebook from "@/lib/social/facebook";
 import * as instagram from "@/lib/social/instagram";
+import { loadFacebook, loadInstagram } from "@/lib/social/meta-data";
 import * as youtube from "@/lib/social/youtube";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
@@ -78,10 +79,10 @@ async function load(platform: PlatformKey, fn: () => Promise<PlatformSummary | n
   }
 }
 
-function instagramSummary(range: StoreRange, days: string[]) {
+function instagramSummary(range: StoreRange) {
   return load("instagram", async () => {
     if (instagram.instagramMissingEnv().length || !(await instagram.getConnection())) return null;
-    const [profile, report] = await Promise.all([instagram.getProfile(), instagram.getInstagramReport(range, days)]);
+    const { profile, report } = await loadInstagram(range);
     const numbers = (t: instagram.Totals, available: instagram.Available): PeriodNumbers => ({
       views: t.views,
       reach: t.reach,
@@ -117,10 +118,10 @@ function instagramSummary(range: StoreRange, days: string[]) {
   });
 }
 
-function facebookSummary(range: StoreRange, days: string[]) {
+function facebookSummary(range: StoreRange) {
   return load("facebook", async () => {
     if (facebook.facebookMissingEnv().length || (!facebook.usesEnvToken() && !(await facebook.getConnection()))) return null;
-    const [page, report] = await Promise.all([facebook.getPage(), facebook.getFacebookReport(range, days)]);
+    const { page, report } = await loadFacebook(range);
     const numbers = (t: facebook.Totals): PeriodNumbers => ({
       views: t.views,
       reach: report.available.reach ? t.reach : null,
@@ -201,7 +202,7 @@ function youtubeSummary(range: StoreRange, days: string[]) {
 
 export async function getSocialOverview(range: StoreRange): Promise<PlatformSummary[]> {
   const days = rangeDays(range);
-  return Promise.all([instagramSummary(range, days), facebookSummary(range, days), youtubeSummary(range, days)]);
+  return Promise.all([instagramSummary(range), facebookSummary(range), youtubeSummary(range, days)]);
 }
 
 export const isConnected = (s: PlatformSummary): s is ConnectedSummary => s.status === "ok";

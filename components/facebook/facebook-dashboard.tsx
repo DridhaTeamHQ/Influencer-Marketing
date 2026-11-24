@@ -25,21 +25,21 @@ import { AiTrending, AiTrendingSkeleton } from "@/components/social/ai-trending"
 import { percentChange } from "@/lib/analytics";
 import { formatCompact, formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
+import { FetchNowButton } from "@/components/social/fetch-now-button";
+import { StaleNotice } from "@/components/social/stale-notice";
 import { disconnectFacebook } from "@/lib/social/actions";
 import {
   facebookMissingEnv,
   getConnection,
-  getFacebookReport,
-  getPage,
   usesEnvToken,
   type Available,
-  type FacebookReport,
-  type Page,
   type Post,
   type Totals,
 } from "@/lib/social/facebook";
 import { imageUrl } from "@/lib/social/instagram";
-import { parseStoreRange, rangeDays } from "@/lib/stores/range";
+import { loadFacebook } from "@/lib/social/meta-data";
+import { fetchAllowance } from "@/lib/social/snapshots";
+import { parseStoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Facebook";
@@ -90,13 +90,14 @@ export async function FacebookDashboard({
   if (!saved && !usesEnvToken()) return <ConnectCard error={signInError} />;
 
   const range = parseStoreRange(params);
-  let page: Page;
-  let data: FacebookReport;
+  let loaded: Awaited<ReturnType<typeof loadFacebook>>;
   try {
-    [page, data] = await Promise.all([getPage(), getFacebookReport(range, rangeDays(range))]);
+    loaded = await loadFacebook(range);
   } catch (e) {
     return <ConnectCard error={errorMessage(e)} reconnect name={saved?.name} />;
   }
+  const { page, report: data } = loaded;
+  const allowance = await fetchAllowance("FACEBOOK");
 
   const { totals, prev, available } = data;
   const engagement = rate(totals.engagements, totals.reach);
@@ -125,9 +126,11 @@ export async function FacebookDashboard({
             {page.category && ` · ${page.category}`}
             {" · "}
             {saved ? `Connected ${timeAgo(saved.connectedAt)}` : "Using FACEBOOK_PAGE_TOKEN"}
+            {" · "}Updated {timeAgo(loaded.fetchedAt)}
           </>
         }
       >
+        <FetchNowButton platform="facebook" left={allowance.left} limit={allowance.limit} />
         <Button variant="outline" nativeButton={false} render={<a href={page.link} target="_blank" rel="noreferrer" />}>
           Open Facebook
         </Button>
@@ -139,6 +142,8 @@ export async function FacebookDashboard({
           </form>
         )}
       </PageHeader>
+
+      <StaleNotice error={loaded.error} fetchedAt={loaded.fetchedAt} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard icon={<UsersIcon />} accent="ios" label="Followers" value={formatNumber(page.followers)} hint="Right now" />

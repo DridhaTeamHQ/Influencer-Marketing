@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { routes } from "@/lib/routes";
+import { clearSnapshots } from "@/lib/social/snapshots";
 import { decrypt, encrypt } from "@/lib/social/token-crypto";
 import { countryName, isoDay, mapLimit, missingEnv } from "@/lib/stores/shared";
 
@@ -120,6 +121,8 @@ export async function completeSignIn(origin: string, code: string) {
     create: { platform: PLATFORM, ...data },
     update: { ...data, connectedAt: new Date() },
   });
+  // It may be another account; don't show the old one's saved numbers.
+  await clearSnapshots(PLATFORM);
 }
 
 export function getConnection() {
@@ -130,6 +133,7 @@ export function getConnection() {
 export async function disconnect() {
   cached = null;
   await prisma.socialConnection.deleteMany({ where: { platform: PLATFORM } });
+  await clearSnapshots(PLATFORM);
 }
 
 async function markError(message: string) {
@@ -517,35 +521,50 @@ export async function getRecentComments(posts: Post[], postCount = 6): Promise<C
 
 export type DayPoint = { date: string; reach: number; newFollowers: number | null };
 
-export type InstagramReport = {
+/** The parts of the page that don't depend on the dates: profile, audience, latest posts and comments. */
+export type InstagramAccount = {
+  profile: Profile;
+  audience: Awaited<ReturnType<typeof audience>>;
+  posts: Post[];
+  comments: Comment[] | null;
+};
+
+/** One date range's insights. */
+export type InstagramInsights = {
   totals: Totals;
   prev: Totals;
   available: Available;
   daily: DayPoint[];
   /** First day with follower numbers: Instagram only keeps the last 30 days. */
   followersFrom: string;
-  audience: Awaited<ReturnType<typeof audience>>;
-  posts: Post[];
-  comments: Comment[] | null;
 };
 
-/** Everything the Instagram page shows for one date range. Optional parts fall back to empty instead of failing the page. */
-export async function getInstagramReport(
+export type InstagramReport = InstagramInsights & Omit<InstagramAccount, "profile">;
+
+/** Optional parts fall back to empty instead of failing the page. */
+export async function getInstagramAccount(): Promise<InstagramAccount> {
+  const [profile, people, posts] = await Promise.all([
+    getProfile(),
+    audience().catch(() => ({ ages: [], countries: [], cities: [] })),
+    getPosts(),
+  ]);
+  const comments = await getRecentComments(posts).catch(() => null);
+  return { profile, audience: people, posts, comments };
+}
+
+export async function getInstagramInsights(
   range: { from: string; to: string; prevFrom: string; prevTo: string },
   days: string[],
-): Promise<InstagramReport> {
+): Promise<InstagramInsights> {
   const followersFrom = [range.from, isoDay(new Date(Date.now() - 30 * DAY))].sort().at(-1)!;
-  const [current, prev, reach, followers, people, posts] = await Promise.all([
+  const [current, prev, reach, followers] = await Promise.all([
     totals(range.from, range.to),
     totals(range.prevFrom, range.prevTo),
     series("reach", range.from, range.to).catch(() => new Map<string, number>()),
     followersFrom <= range.to
       ? series("follower_count", followersFrom, range.to).catch(() => new Map<string, number>())
       : new Map<string, number>(),
-    audience().catch(() => ({ ages: [], countries: [], cities: [] })),
-    getPosts(),
   ]);
-  const comments = await getRecentComments(posts).catch(() => null);
 
   return {
     totals: current.totals,
@@ -557,8 +576,5 @@ export async function getInstagramReport(
       newFollowers: date >= followersFrom ? (followers.get(date) ?? 0) : null,
     })),
     followersFrom,
-    audience: people,
-    posts,
-    comments,
   };
 }

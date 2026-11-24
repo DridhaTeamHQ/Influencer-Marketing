@@ -1,0 +1,42 @@
+import { getFacebookAccount, getFacebookInsights, type FacebookReport, type Page } from "@/lib/social/facebook";
+import { getInstagramAccount, getInstagramInsights, type InstagramReport, type Profile } from "@/lib/social/instagram";
+import { snapshot, type Snapshot } from "@/lib/social/snapshots";
+import { rangeDays, type StoreRange } from "@/lib/stores/range";
+
+/**
+ * What the Instagram and Facebook pages (and the overview) show, from the saved daily copies in
+ * lib/social/snapshots.ts rather than live from Meta.
+ */
+
+type Freshness = {
+  /** When the oldest of the pieces shown was read from Meta. */
+  fetchedAt: Date;
+  /** Set when today's read failed and older numbers are shown. */
+  error: string | null;
+};
+
+const insightsKey = (range: StoreRange) => `insights:${range.from}:${range.to}`;
+
+function freshness(...pieces: Snapshot<unknown>[]): Freshness {
+  return {
+    fetchedAt: new Date(Math.min(...pieces.map((p) => p.fetchedAt.getTime()))),
+    error: pieces.find((p) => p.error)?.error ?? null,
+  };
+}
+
+export async function loadInstagram(range: StoreRange): Promise<Freshness & { profile: Profile; report: InstagramReport }> {
+  const [account, insights] = await Promise.all([
+    snapshot("INSTAGRAM", "account", getInstagramAccount),
+    snapshot("INSTAGRAM", insightsKey(range), () => getInstagramInsights(range, rangeDays(range))),
+  ]);
+  const { profile, ...rest } = account.data;
+  return { profile, report: { ...insights.data, ...rest }, ...freshness(account, insights) };
+}
+
+export async function loadFacebook(range: StoreRange): Promise<Freshness & { page: Page; report: FacebookReport }> {
+  const [account, insights] = await Promise.all([
+    snapshot("FACEBOOK", "account", getFacebookAccount),
+    snapshot("FACEBOOK", insightsKey(range), () => getFacebookInsights(range, rangeDays(range))),
+  ]);
+  return { page: account.data.page, report: { ...insights.data, posts: account.data.posts }, ...freshness(account, insights) };
+}

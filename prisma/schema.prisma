@@ -295,6 +295,33 @@ model SocialConnection {
   updatedAt    DateTime       @updatedAt
 }
 
+/// What we last read from Instagram or Facebook, so Meta is asked at most once a day per piece
+/// (Meta blocks the app for a while when it's called too often). See lib/social/snapshots.ts.
+model SocialSnapshot {
+  platform  SocialPlatform
+  /// "account" (profile, posts, comments) or "insights:<from>:<to>" for one date range.
+  key       String
+  /// The numbers as the page shows them; null until the first successful read.
+  data      Json?
+  /// When `data` was read.
+  fetchedAt DateTime?
+  /// The last failed read, so a blocked API isn't asked again on every page load.
+  error     String?
+  failedAt  DateTime?
+  updatedAt DateTime       @updatedAt
+
+  @@id([platform, key])
+}
+
+/// A "Fetch now" press on the Instagram or Facebook page; a few are allowed per platform per day.
+model SocialFetch {
+  id        String         @id @default(cuid())
+  platform  SocialPlatform
+  createdAt DateTime       @default(now())
+
+  @@index([platform, createdAt])
+}
+
 /// Total referral code usage (all codes, all time) as of one day, from an uploaded referral-codes CSV.
 /// Only the total is kept, not the file.
 model ReferralDownload {

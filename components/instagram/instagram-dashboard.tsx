@@ -31,22 +31,23 @@ import { AiTrending, AiTrendingSkeleton } from "@/components/social/ai-trending"
 import { percentChange } from "@/lib/analytics";
 import { formatCompact, formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
+import { FetchNowButton } from "@/components/social/fetch-now-button";
+import { StaleNotice } from "@/components/social/stale-notice";
 import { disconnectInstagram } from "@/lib/social/actions";
 import {
   getConnection,
-  getInstagramReport,
-  getProfile,
   imageUrl,
   instagramMissingEnv,
   type Available,
   type Comment,
   type InstagramReport,
   type Post,
-  type Profile,
   type Slice,
   type Totals,
 } from "@/lib/social/instagram";
-import { parseStoreRange, rangeDays } from "@/lib/stores/range";
+import { loadInstagram } from "@/lib/social/meta-data";
+import { fetchAllowance } from "@/lib/social/snapshots";
+import { parseStoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Instagram";
@@ -97,13 +98,14 @@ export async function InstagramDashboard({
   if (!saved) return <ConnectCard error={signInError} />;
 
   const range = parseStoreRange(params);
-  let profile: Profile;
-  let data: InstagramReport;
+  let loaded: Awaited<ReturnType<typeof loadInstagram>>;
   try {
-    [profile, data] = await Promise.all([getProfile(), getInstagramReport(range, rangeDays(range))]);
+    loaded = await loadInstagram(range);
   } catch (e) {
     return <ConnectCard error={errorMessage(e)} reconnect name={saved.name} />;
   }
+  const { profile, report: data } = loaded;
+  const allowance = await fetchAllowance("INSTAGRAM");
 
   const { totals, prev, available } = data;
   const engagement = rate(totals.total_interactions, totals.reach);
@@ -130,9 +132,11 @@ export async function InstagramDashboard({
               @{profile.username}
             </a>
             {" · "}Connected {timeAgo(saved.connectedAt)}
+            {" · "}Updated {timeAgo(loaded.fetchedAt)}
           </>
         }
       >
+        <FetchNowButton platform="instagram" left={allowance.left} limit={allowance.limit} />
         <Button
           variant="outline"
           nativeButton={false}
@@ -146,6 +150,8 @@ export async function InstagramDashboard({
           </Button>
         </form>
       </PageHeader>
+
+      <StaleNotice error={loaded.error} fetchedAt={loaded.fetchedAt} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard icon={<UsersIcon />} accent="ios" label="Followers" value={formatNumber(profile.followers)} hint="Right now" />
