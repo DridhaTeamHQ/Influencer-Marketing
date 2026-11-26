@@ -1,0 +1,99 @@
+import { prisma } from "@/lib/prisma";
+import { influencerStoreUrls } from "@/lib/tracking";
+
+/**
+ * Store downloads per influencer, matched by the campaign their store links carry:
+ * - Google Play: utm_campaign in the install referrer (the link code, or the influencer's own Play link).
+ * - App Store: the campaign name `ct` (the influencer's name, or their own App Store link).
+ *
+ * Both stores only name a campaign once it has enough installs. Google adds the small ones to an
+ * "Other" row and Apple leaves them out for privacy, so an influencer with clicks but no named
+ * campaign is "low volume", not zero.
+ */
+
+/** Google Play's row for campaigns too small to show by name (untagged installs have no campaign instead). */
+const PLAY_POOLED = new Set(["other"]);
+
+const PLAY_SOURCE = { store: "GOOGLE_PLAY", report: "play_store_listing", split: "SOURCE" } as const;
+const APPLE_SOURCE = { store: "APP_STORE", report: "apple_analytics", split: "SOURCE" } as const;
+
+const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
+
+/** utm_campaign from a Play link: inside `referrer=` (the usual way) or as its own parameter. */
+function playCampaign(href: string) {
+  try {
+    const url = new URL(href);
+    const referrer = url.searchParams.get("referrer");
+    return norm((referrer && new URLSearchParams(referrer).get("utm_campaign")) || url.searchParams.get("utm_campaign"));
+  } catch {
+    return "";
+  }
+}
+
+function appleCampaign(href: string) {
+  try {
+    return norm(new URL(href).searchParams.get("ct"));
+  } catch {
+    return "";
+  }
+}
+
+export type InfluencerCampaigns = { play: string; apple: string };
+
+export function influencerCampaigns(
+  influencer: { name: string; platform: string; playStoreUrl?: string | null; appStoreUrl?: string | null },
+  linkCode: string,
+): InfluencerCampaigns {
+  const urls = influencerStoreUrls(influencer, linkCode);
+  return { play: playCampaign(urls.android), apple: appleCampaign(urls.ios) };
+}
+
+export type StoreDownloads = {
+  play: number;
+  apple: number;
+  total: number;
+  /** The stores named this influencer's campaign at least once. */
+  found: boolean;
+  playFound: boolean;
+  appleFound: boolean;
+};
+
+export type CampaignDownloads = {
+  forInfluencer: (c: InfluencerCampaigns) => StoreDownloads;
+  /** Downloads Google Play put under "Other": small campaigns added together. */
+  playPooled: number;
+};
+
+/** All-time downloads per store campaign, read once and matched per influencer. */
+export async function getCampaignDownloads(): Promise<CampaignDownloads> {
+  const [play, apple] = await Promise.all(
+    [PLAY_SOURCE, APPLE_SOURCE].map((where) =>
+      prisma.storeStat.groupBy({ by: ["utmCampaign"], where, _sum: { downloads: true } }),
+    ),
+  );
+  const toMap = (rows: typeof play) => {
+    const map = new Map<string, number>();
+    for (const r of rows) map.set(norm(r.utmCampaign), (map.get(norm(r.utmCampaign)) ?? 0) + (r._sum.downloads ?? 0));
+    return map;
+  };
+  const playMap = toMap(play);
+  const appleMap = toMap(apple);
+  let playPooled = 0;
+  for (const [name, n] of playMap) if (PLAY_POOLED.has(name)) playPooled += n;
+
+  return {
+    playPooled,
+    forInfluencer: ({ play: p, apple: a }) => {
+      const playN = p && !PLAY_POOLED.has(p) ? playMap.get(p) : undefined;
+      const appleN = a ? appleMap.get(a) : undefined;
+      return {
+        play: playN ?? 0,
+        apple: appleN ?? 0,
+        total: (playN ?? 0) + (appleN ?? 0),
+        found: playN !== undefined || appleN !== undefined,
+        playFound: playN !== undefined,
+        appleFound: appleN !== undefined,
+      };
+    },
+  };
+}

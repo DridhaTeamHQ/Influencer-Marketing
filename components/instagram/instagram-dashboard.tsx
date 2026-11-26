@@ -247,7 +247,7 @@ export async function InstagramDashboard({
 
       <LatestPostsCard posts={data.posts} />
 
-      <CommentsCard comments={data.comments} />
+      <CommentsCard comments={data.comments} posts={data.posts} />
     </div>
   );
 }
@@ -437,7 +437,8 @@ function LatestPostsCard({ posts }: { posts: Post[] }) {
   );
 }
 
-function CommentsCard({ comments }: { comments: Comment[] | null }) {
+function CommentsCard({ comments, posts }: { comments: Comment[] | null; posts: Post[] }) {
+  const counted = posts.reduce((sum, p) => sum + p.comments, 0);
   return (
     <Card className="pb-0">
       <CardHeader>
@@ -447,6 +448,13 @@ function CommentsCard({ comments }: { comments: Comment[] | null }) {
       {comments === null ? (
         <p className="px-6 pb-8 text-sm text-muted-foreground">
           Instagram didn&apos;t allow reading comments. Connect again and allow comments on Instagram&apos;s screen.
+        </p>
+      ) : comments.length === 0 && counted > 0 ? (
+        // Instagram counts the comments but, until the Meta app has Advanced Access for comments,
+        // only returns ones written by people with a role on the app.
+        <p className="px-6 pb-8 text-sm text-muted-foreground">
+          The latest posts have {formatNumber(counted)} comment{counted === 1 ? "" : "s"}, but Instagram isn&apos;t letting us read them
+          yet. It needs Advanced Access for comments on the Meta app (App Review).
         </p>
       ) : comments.length === 0 ? (
         <p className="px-6 pb-8 text-center text-sm text-muted-foreground">No comments yet</p>

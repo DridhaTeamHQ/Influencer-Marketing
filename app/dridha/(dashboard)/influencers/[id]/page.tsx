@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import {
   AppleIcon,
   ChevronLeftIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   EyeIcon,
   HeartIcon,
@@ -91,6 +92,7 @@ import { instaflowThumbnail } from "@/lib/instaflow";
 import { REEL_FETCHES_PER_DAY, reelFetchesLeft } from "@/lib/reels";
 import { prisma } from "@/lib/prisma";
 import { getBaseUrl, influencerStoreUrls, trackingUrl } from "@/lib/tracking";
+import { getCampaignDownloads, influencerCampaigns } from "@/lib/stores/influencer-downloads";
 import { routes } from "@/lib/routes";
 
 type Props = PageProps<"/dridha/influencers/[id]">;
@@ -142,6 +144,7 @@ async function InfluencerDetail({
     totalSignups,
     signupDays,
     reels,
+    campaignDownloads,
   ] = await Promise.all([
     prisma.influencer.findUnique({ where: { id }, include: { link: true } }),
     getBaseUrl(),
@@ -171,6 +174,7 @@ async function InfluencerDetail({
       // Fetch history for the details dialog; the first two also give growth since the previous fetch.
       include: { snapshots: { orderBy: { fetchedAt: "desc" }, take: 50 } },
     }),
+    getCampaignDownloads(),
   ]);
 
   if (!influencer) notFound();
@@ -182,6 +186,7 @@ async function InfluencerDetail({
   );
   const url = link ? trackingUrl(baseUrl, link.code) : null;
   const stores = link ? influencerStoreUrls(influencer, link.code) : null;
+  const storeDownloads = link ? campaignDownloads.forInfluencer(influencerCampaigns(influencer, link.code)) : null;
 
   return (
     <div className="space-y-6">
@@ -244,7 +249,60 @@ async function InfluencerDetail({
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-[1fr_1fr_auto]">
+        <Card size="sm" className="lg:order-last lg:min-w-72">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <DownloadIcon className="size-4 text-primary" />
+              Downloads
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-1 flex-col gap-4">
+            <div>
+              <p className="text-xs text-muted-foreground">Total</p>
+              {storeDownloads?.found ? (
+                <p className="text-5xl font-semibold tracking-tight tabular-nums">
+                  {formatNumber(storeDownloads.total)}
+                </p>
+              ) : (
+                <p className="text-3xl font-semibold tracking-tight text-muted-foreground">
+                  {totalClicks > 0 ? "Low volume" : "—"}
+                </p>
+              )}
+            </div>
+            <div className="mt-auto grid grid-cols-2 gap-2">
+              {[
+                {
+                  label: "Android",
+                  icon: <SmartphoneIcon className="size-4 text-chart-1" />,
+                  value: storeDownloads?.play ?? 0,
+                  found: !!storeDownloads?.playFound,
+                },
+                {
+                  label: "iOS",
+                  icon: <AppleIcon className="size-4 text-chart-2" />,
+                  value: storeDownloads?.apple ?? 0,
+                  found: !!storeDownloads?.appleFound,
+                },
+              ].map((s) => (
+                <div key={s.label} className="rounded-lg border bg-muted/40 p-3">
+                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {s.icon}
+                    {s.label}
+                  </p>
+                  {s.found ? (
+                    <p className="mt-1 text-2xl font-semibold tabular-nums">{formatNumber(s.value)}</p>
+                  ) : (
+                    <p className="mt-1 text-sm font-medium text-muted-foreground">
+                      {totalClicks > 0 ? "Low volume" : "—"}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
         <Card size="sm">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
