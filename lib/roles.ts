@@ -13,10 +13,10 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   DEVELOPER: "Every section, and can manage all logins.",
   ADMIN: "Every section, and can manage all logins.",
-  CREATOR: "Dashboard, Influencers and Social. No App Stores or Import.",
+  CREATOR: "Dashboard, Influencers and Social. No App Stores, Meta Ads or Import.",
 };
 
-export type Section = "dashboard" | "influencers" | "stores" | "social" | "import" | "users";
+export type Section = "dashboard" | "influencers" | "stores" | "social" | "ads" | "import" | "users";
 
 /** In nav order. The first section a role can open is where it lands after signing in. */
 export const SECTIONS: { key: Section; href: string; label: string }[] = [
@@ -24,14 +24,15 @@ export const SECTIONS: { key: Section; href: string; label: string }[] = [
   { key: "influencers", href: routes.influencers, label: "Influencers" },
   { key: "stores", href: routes.stores, label: "App Stores" },
   { key: "social", href: routes.social, label: "Social" },
+  { key: "ads", href: routes.metaAds, label: "Meta Ads" },
   { key: "import", href: routes.storesImport, label: "Import" },
   { key: "users", href: routes.users, label: "Users" },
 ];
 
-/** Import feeds the App Stores numbers, so the roles that see App Stores get it too. */
+/** Import feeds the App Stores numbers, so the roles that see App Stores get it too. Ad spend is for admins only. */
 const ACCESS: Record<Role, Section[]> = {
-  DEVELOPER: ["dashboard", "influencers", "stores", "social", "import", "users"],
-  ADMIN: ["dashboard", "influencers", "stores", "social", "import", "users"],
+  DEVELOPER: ["dashboard", "influencers", "stores", "social", "ads", "import", "users"],
+  ADMIN: ["dashboard", "influencers", "stores", "social", "ads", "import", "users"],
   CREATOR: ["dashboard", "influencers", "social"],
 };
 

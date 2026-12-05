@@ -1,0 +1,384 @@
+import { connection } from "next/server";
+import {
+  DownloadIcon,
+  EyeIcon,
+  GaugeIcon,
+  MousePointerClickIcon,
+  PercentIcon,
+  RepeatIcon,
+  SmartphoneIcon,
+  UsersIcon,
+  WalletIcon,
+} from "lucide-react";
+import { MetaAdsChart } from "@/components/ads/meta-ads-chart";
+import { StatCard } from "@/components/analytics/stat-card";
+import { PageHeader } from "@/components/page-header";
+import { FetchNowButton } from "@/components/social/fetch-now-button";
+import { StaleNotice } from "@/components/social/stale-notice";
+import { StoreRangeFilter } from "@/components/stores/store-range-filter";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  ACCOUNT_STATUS,
+  META_LINK_CODE,
+  getMetaResults,
+  loadMetaAds,
+  metaAdsMissingEnv,
+  type AdTotals,
+  type MetaResults,
+} from "@/lib/ads/meta-ads";
+import { percentChange } from "@/lib/analytics";
+import { formatNumber, timeAgo } from "@/lib/format";
+import { routes } from "@/lib/routes";
+import { META_ADS_PLATFORM, fetchAllowance } from "@/lib/social/snapshots";
+import { parseStoreRange } from "@/lib/stores/range";
+import { errorMessage } from "@/lib/stores/shared";
+
+const TITLE = "Meta Ads";
+const DESCRIPTION = "Spend and results of our Facebook and Instagram ads, next to the clicks and installs they brought.";
+
+const shortDate = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** a ÷ b, or null when b is 0. */
+const ratio = (a: number, b: number) => (b ? a / b : null);
+const pct = (r: number | null) => (r === null ? "—" : `${(r * 100).toFixed(2)}%`);
+const change = (now: number | null, before: number | null) => (now !== null && before ? percentChange(now, before) : undefined);
+
+export function MetaAdsDashboardSkeleton() {
+  return (
+    <>
+      <PageHeader title={TITLE} description={DESCRIPTION} />
+      <div className="space-y-4">
+        <Skeleton className="h-9 rounded-lg" />
+        {Array.from({ length: 3 }, (_, row) => (
+          <div key={row} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-28 rounded-xl" />
+            ))}
+          </div>
+        ))}
+        <Skeleton className="h-80 rounded-xl" />
+      </div>
+    </>
+  );
+}
+
+export async function MetaAdsDashboard({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  await connection();
+  const missing = metaAdsMissingEnv();
+  if (missing.length) return <SetupNeeded missing={missing} />;
+
+  const range = parseStoreRange(await searchParams);
+  let loaded: Awaited<ReturnType<typeof loadMetaAds>>;
+  let results: MetaResults | null;
+  try {
+    [loaded, results] = await Promise.all([loadMetaAds(range), getMetaResults(range)]);
+  } catch (e) {
+    return <SetupNeeded error={errorMessage(e)} />;
+  }
+  const allowance = await fetchAllowance(META_ADS_PLATFORM);
+  const { account, totals, prev, daily, campaigns } = loaded.data;
+  const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency, maximumFractionDigits: 2 });
+  const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
+
+  // Our side, per day, next to Meta's spend.
+  const days = daily.map((d, i) => ({ ...d, ...(results?.daily[i] ?? { clicks: 0, androidClicks: 0, iosClicks: 0, installs: null }) }));
+  const ourClicks = days.reduce((s, d) => s + d.clicks, 0);
+  const androidClicks = days.reduce((s, d) => s + d.androidClicks, 0);
+  const iosClicks = days.reduce((s, d) => s + d.iosClicks, 0);
+  // Installs only count days Google Play has published, so cost per install uses the same days' spend.
+  const withInstalls = days.filter((d) => d.installs !== null);
+  const installs = withInstalls.reduce((s, d) => s + (d.installs ?? 0), 0);
+  const spendWithInstalls = withInstalls.reduce((s, d) => s + d.spend, 0);
+  const androidClicksWithInstalls = withInstalls.reduce((s, d) => s + d.androidClicks, 0);
+  const installsThrough = withInstalls.at(-1)?.date;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={TITLE}
+        description={
+          <>
+            {account.name} · {account.currency} · Updated {timeAgo(loaded.fetchedAt)}
+          </>
+        }
+      >
+        {account.status !== 1 && <Badge variant="destructive">{ACCOUNT_STATUS[account.status] ?? `Status ${account.status}`}</Badge>}
+        <FetchNowButton platform="metaAds" left={allowance.left} limit={allowance.limit} />
+      </PageHeader>
+
+      <StaleNotice error={loaded.error} fetchedAt={loaded.fetchedAt} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold tracking-tight">
+          {shortDate(range.from)} – {shortDate(range.to)}
+          <span className="ml-2 text-sm font-normal text-muted-foreground">{range.days} days</span>
+        </h2>
+        <StoreRangeFilter range={range} basePath={routes.metaAds} />
+      </div>
+
+      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+        Spend, impressions, reach and link clicks come from Meta, in the ad account’s time zone ({account.timezone}). Read
+        once a day on its own, plus Fetch now up to {allowance.limit} times a day. Clicks are counted by our /r/{META_LINK_CODE} link, and installs are Google Play store listing
+        acquisitions with utm_source “{results?.playSource || "—"}” (your daily Play UTM upload, otherwise Google’s report).
+      </p>
+
+      <Section title="From Meta">
+        <MoneyCard icon={<WalletIcon />} accent="ios" label="Amount spent" now={totals.spend} before={prev.spend} format={fmtMoney} />
+        <CountCard icon={<EyeIcon />} accent="android" label="Impressions" name="impressions" totals={totals} prev={prev} hint="Times the ads were shown" />
+        <CountCard icon={<UsersIcon />} accent="others" label="Reach" name="reach" totals={totals} prev={prev} hint="People who saw the ads at least once" />
+        <CountCard icon={<MousePointerClickIcon />} label="Link clicks" name="linkClicks" totals={totals} prev={prev} hint="Clicks on the ad’s link, as Meta counts them" />
+      </Section>
+
+      <Section>
+        <StatCard
+          icon={<PercentIcon />}
+          label="CTR (link)"
+          value={pct(ratio(totals.linkClicks, totals.impressions))}
+          change={change(ratio(totals.linkClicks, totals.impressions), ratio(prev.linkClicks, prev.impressions))}
+          hint="Link clicks ÷ impressions"
+        />
+        <StatCard
+          icon={<MousePointerClickIcon />}
+          label="Cost per link click"
+          value={fmtMoney(ratio(totals.spend, totals.linkClicks))}
+          change={change(ratio(totals.spend, totals.linkClicks), ratio(prev.spend, prev.linkClicks))}
+          hint="Spend ÷ link clicks"
+        />
+        <StatCard
+          icon={<GaugeIcon />}
+          label="CPM"
+          value={fmtMoney(ratio(totals.spend * 1000, totals.impressions))}
+          change={change(ratio(totals.spend * 1000, totals.impressions), ratio(prev.spend * 1000, prev.impressions))}
+          hint="Cost per 1,000 impressions"
+        />
+        <StatCard
+          icon={<RepeatIcon />}
+          label="Frequency"
+          value={ratio(totals.impressions, totals.reach)?.toFixed(2) ?? "—"}
+          hint="Times each person saw the ads, on average"
+        />
+      </Section>
+
+      {results ? (
+        <Section title="What the ads brought">
+          <StatCard
+            icon={<MousePointerClickIcon />}
+            accent="ios"
+            label={`Clicks on /r/${META_LINK_CODE}`}
+            value={formatNumber(ourClicks)}
+            hint={`${formatNumber(androidClicks)} Android · ${formatNumber(iosClicks)} iOS · counted by us, bots left out`}
+          />
+          <StatCard
+            icon={<DownloadIcon />}
+            accent="android"
+            label="Android installs"
+            value={installsThrough ? formatNumber(installs) : "—"}
+            hint={installsThrough ? `Up to ${shortDate(installsThrough)} (latest Google Play data)` : "No Google Play data for these days yet"}
+          />
+          <StatCard
+            icon={<WalletIcon />}
+            accent="signups"
+            label="Cost per Android install"
+            value={fmtMoney(ratio(spendWithInstalls, installs))}
+            hint={installsThrough ? `${money.format(spendWithInstalls)} spent ÷ ${formatNumber(installs)} installs, same days` : undefined}
+          />
+          <StatCard
+            icon={<SmartphoneIcon />}
+            label="Click → install"
+            value={pct(ratio(installs, androidClicksWithInstalls))}
+            hint="Android installs ÷ Android clicks, same days"
+          />
+        </Section>
+      ) : (
+        <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+          No /r/{META_LINK_CODE} link found, so clicks and installs from the ads can’t be shown. Add an influencer with the
+          link name “{META_LINK_CODE}” and use that link in your ads.
+        </p>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Spend and installs</CardTitle>
+          <CardDescription>Spend per day, and Android installs from the ads on days Google Play has published</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {totals.spend > 0 ? (
+            <MetaAdsChart data={days.map((d) => ({ date: d.date, spend: d.spend, installs: d.installs }))} currency={account.currency} />
+          ) : (
+            <p className="py-16 text-center text-sm text-muted-foreground">No spend in these dates</p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Campaigns</CardTitle>
+          <CardDescription>Campaigns that ran in these dates, most spent first</CardDescription>
+        </CardHeader>
+        <CardContent className="px-0">
+          {campaigns.length ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="pl-6">Campaign</TableHead>
+                  <TableHead className="text-right">Spent</TableHead>
+                  <TableHead className="text-right">Impressions</TableHead>
+                  <TableHead className="text-right">Reach</TableHead>
+                  <TableHead className="text-right">Link clicks</TableHead>
+                  <TableHead className="text-right">CTR</TableHead>
+                  <TableHead className="pr-6 text-right">Cost per click</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {campaigns.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell className="max-w-72 truncate pl-6 font-medium" title={c.name}>
+                      {c.name}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{money.format(c.spend)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatNumber(c.reach)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatNumber(c.linkClicks)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{pct(ratio(c.linkClicks, c.impressions))}</TableCell>
+                    <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.spend, c.linkClicks))}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <p className="py-10 text-center text-sm text-muted-foreground">No campaigns ran in these dates</p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Day by day</CardTitle>
+          <CardDescription>Newest first. Installs show “—” until Google Play has that day.</CardDescription>
+        </CardHeader>
+        <CardContent className="max-h-[28rem] overflow-y-auto px-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-6">Day</TableHead>
+                <TableHead className="text-right">Spent</TableHead>
+                <TableHead className="text-right">Link clicks (Meta)</TableHead>
+                <TableHead className="text-right">Clicks (ours)</TableHead>
+                <TableHead className="text-right">Android installs</TableHead>
+                <TableHead className="pr-6 text-right">Cost per install</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {[...days].reverse().map((d) => (
+                <TableRow key={d.date}>
+                  <TableCell className="pl-6">{shortDate(d.date)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{money.format(d.spend)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNumber(d.linkClicks)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNumber(d.clicks)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{d.installs === null ? "—" : formatNumber(d.installs)}</TableCell>
+                  <TableCell className="pr-6 text-right tabular-nums">
+                    {d.installs === null ? "—" : fmtMoney(ratio(d.spend, d.installs))}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function Section({ title, children }: { title?: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-2">
+      {title && <h3 className="text-sm font-medium text-muted-foreground">{title}</h3>}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
+    </section>
+  );
+}
+
+type Accent = "primary" | "android" | "ios" | "others" | "signups";
+
+function CountCard({
+  name,
+  totals,
+  prev,
+  ...props
+}: {
+  name: keyof AdTotals;
+  totals: AdTotals;
+  prev: AdTotals;
+  icon: React.ReactNode;
+  accent?: Accent;
+  label: string;
+  hint?: string;
+}) {
+  return <StatCard {...props} value={formatNumber(totals[name])} change={change(totals[name], prev[name])} />;
+}
+
+function MoneyCard({
+  now,
+  before,
+  format,
+  ...props
+}: {
+  now: number;
+  before: number;
+  format: (n: number) => string;
+  icon: React.ReactNode;
+  accent?: Accent;
+  label: string;
+}) {
+  return <StatCard {...props} value={format(now)} change={change(now, before)} hint={`${format(before)} the period before`} />;
+}
+
+const SETUP_STEPS = [
+  "Open business.facebook.com → Business settings → Users → System users → Add. Any name, role “Employee”.",
+  "With that system user selected: Assign assets → Ad accounts → your ad account → turn on “View performance” (Manage campaigns isn’t needed).",
+  "Assign assets → Apps → your Meta app (the one used for the Facebook page) → View.",
+  "Click “Generate new token”, pick that app, set expiry to “Never”, tick ads_read, and copy the token.",
+  "Find the ad account ID: in Ads Manager, the number after “act=” in the address bar.",
+];
+
+function SetupNeeded({ missing, error }: { missing?: string[]; error?: string }) {
+  return (
+    <>
+      <PageHeader title={TITLE} description={DESCRIPTION} />
+      <Card>
+        <CardHeader>
+          <CardTitle>{error ? "Couldn’t read the ad account" : "Connect Meta Ads"}</CardTitle>
+          <CardDescription>
+            {error ?? "Read-only access to the ad account, once a day. It takes about 10 minutes in Meta Business settings."}
+          </CardDescription>
+          <CardAction>
+            <Badge variant="outline">Not connected</Badge>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
+            {SETUP_STEPS.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          <p className="text-muted-foreground">
+            Then put the ad account ID in <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">META_ADS_ACCOUNT_ID</code>{" "}
+            and the token in <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">META_ADS_ACCESS_TOKEN</code>, in
+            .env and in Vercel, and restart the server.
+          </p>
+          {missing && missing.length > 0 && (
+            <p className="text-xs text-muted-foreground">Still empty: {missing.join(", ")}</p>
+          )}
+        </CardContent>
+      </Card>
+    </>
+  );
+}

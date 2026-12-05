@@ -12,7 +12,13 @@ import { errorMessage } from "@/lib/stores/shared";
  * range's key and its "already read today" both change at the same moment.
  */
 
-export type MetaPlatform = "INSTAGRAM" | "FACEBOOK";
+export type MetaPlatform = "INSTAGRAM" | "FACEBOOK" | typeof META_ADS_PLATFORM;
+
+/**
+ * Meta Ads (lib/ads/meta-ads.ts) keeps its saved copies and "Fetch now" presses under this value, so
+ * they're counted apart from the Facebook Page's. The platform column has no "ads" value of its own.
+ */
+export const META_ADS_PLATFORM = "OTHER";
 
 /** "Fetch now" presses allowed per platform per day. */
 export const MANUAL_FETCHES_PER_DAY = 2;

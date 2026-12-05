@@ -14,24 +14,28 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
+import { fetchMetaAdsNow } from "@/lib/ads/actions";
 import { fetchMetaNow } from "@/lib/social/actions";
 import { cn } from "@/lib/utils";
 
-const LABELS = { instagram: "Instagram", facebook: "Facebook" } as const;
+const LABELS = { instagram: "Instagram", facebook: "Facebook", metaAds: "Meta Ads" } as const;
+type Platform = keyof typeof LABELS;
+
+const fetchFor = (platform: Platform) => (platform === "metaAds" ? fetchMetaAdsNow() : fetchMetaNow(platform));
 
 /**
  * "Fetch now" beside the page title: reads the numbers from Meta again instead of today's saved
  * copy. Warns first, since Meta blocks the app when it's called too often, and only a few presses
  * are allowed per day.
  */
-export function FetchNowButton({ platform, left, limit }: { platform: "instagram" | "facebook"; left: number; limit: number }) {
+export function FetchNowButton({ platform, left, limit }: { platform: Platform; left: number; limit: number }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const label = LABELS[platform];
 
   function fetchNow() {
     startTransition(async () => {
-      const result = await fetchMetaNow(platform).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : "Try again." }));
+      const result = await fetchFor(platform).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : "Try again." }));
       setOpen(false);
       if (result.ok) toast.add({ title: `Fetched the latest from ${label}`, type: "success" });
       else toast.add({ title: "Couldn't fetch now", description: result.error, type: "error" });
@@ -58,7 +62,7 @@ export function FetchNowButton({ platform, left, limit }: { platform: "instagram
             Fetch from {label} now?
           </DialogTitle>
           <DialogDescription>
-            Meta (Instagram and Facebook) blocks our app for hours when it&apos;s called too often, so the numbers are
+            Meta (Instagram, Facebook and Ads) blocks our app for hours when it&apos;s called too often, so the numbers are
             fetched once a day on their own. Fetch now only if you need numbers newer than that.
           </DialogDescription>
         </DialogHeader>
