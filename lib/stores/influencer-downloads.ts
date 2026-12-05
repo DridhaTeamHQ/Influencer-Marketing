@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { PLAY_UTM_REPORTS } from "@/lib/stores/shared";
 import { influencerStoreUrls } from "@/lib/tracking";
 
 /**
@@ -6,9 +7,10 @@ import { influencerStoreUrls } from "@/lib/tracking";
  * - Google Play: utm_campaign in the install referrer (the link code, or the influencer's own Play link).
  * - App Store: the campaign name `ct` (the influencer's name, or their own App Store link).
  *
- * Both stores only name a campaign once it has enough installs. Google adds the small ones to an
- * "Other" row and Apple leaves them out for privacy, so an influencer with clicks but no named
- * campaign is "low volume", not zero.
+ * Both stores' reports only name a campaign once it has enough installs. Google adds the small ones
+ * to an "Other" row and Apple leaves them out for privacy, so an influencer with clicks but no named
+ * campaign is "low volume", not zero. Days covered by an uploaded Play Console "by UTM campaign" CSV
+ * name every campaign, so they use that instead of Google's report.
  */
 
 /** Google Play's row for campaigns too small to show by name (untagged installs have no campaign instead). */
@@ -64,13 +66,21 @@ export type CampaignDownloads = {
   playPooled: number;
 };
 
+/** Play Console's "by UTM campaign" CSV uploads, which name every campaign Google's report puts in "Other". */
+const PLAY_CSV_SOURCE = { store: "GOOGLE_PLAY", report: PLAY_UTM_REPORTS.campaign, split: "SOURCE" } as const;
+
 /** All-time downloads per store campaign, read once and matched per influencer. */
 export async function getCampaignDownloads(): Promise<CampaignDownloads> {
-  const [play, apple] = await Promise.all(
-    [PLAY_SOURCE, APPLE_SOURCE].map((where) =>
+  // Days with an uploaded CSV take Play's numbers from it; every other day from Google's report.
+  const csvDays = (
+    await prisma.storeStat.findMany({ where: PLAY_CSV_SOURCE, distinct: ["date"], select: { date: true } })
+  ).map((r) => r.date);
+  const [playCsv, playReport, apple] = await Promise.all(
+    [PLAY_CSV_SOURCE, { ...PLAY_SOURCE, date: { notIn: csvDays } }, APPLE_SOURCE].map((where) =>
       prisma.storeStat.groupBy({ by: ["utmCampaign"], where, _sum: { downloads: true } }),
     ),
   );
+  const play = [...playCsv!, ...playReport!];
   const toMap = (rows: typeof play) => {
     const map = new Map<string, number>();
     for (const r of rows) map.set(norm(r.utmCampaign), (map.get(norm(r.utmCampaign)) ?? 0) + (r._sum.downloads ?? 0));

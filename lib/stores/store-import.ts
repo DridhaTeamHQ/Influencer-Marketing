@@ -102,6 +102,79 @@ export function parseDailyCountCsv(text: string): ParsedImport {
   };
 }
 
+type NamedCount = { date: string; name: string; count: number };
+
+/** A total column or row ("All UTM sources", "Total"): kept apart from the named ones. */
+const TOTAL_NAME = /^(all|total)\b/i;
+
+type ByNameOptions = {
+  /** In files with one row per day and name, the header of the names column. */
+  nameColumn: RegExp;
+  cleanName: (name: string) => string;
+  errors: { noDate: string; noCount: string; noNames: string };
+};
+
+/**
+ * Reads a daily export split by name (app, UTM source, …). Accepts a Date column with one number
+ * column per name, or one row per day and name with a names column and a number column. Every
+ * day × name is returned, zeros included, so the file says which days it covers. A total column
+ * or row, if any, comes back as `totals` (per day) instead of a name.
+ */
+function parseByNameCsv(text: string, o: ByNameOptions) {
+  const rows = readRows(text);
+  const headerIndex = rows.findIndex((r) => r.some((c) => /^(date|day)/i.test(c)));
+  if (headerIndex < 0) throw new Error(o.errors.noDate);
+  const header = rows[headerIndex]!;
+  const dateCol = header.findIndex((c) => /^(date|day)/i.test(c));
+  const body = rows.slice(headerIndex + 1).filter((r) => parseDay(r[dateCol] ?? "") !== null);
+  if (body.length === 0) throw new Error("No dated rows found in the file.");
+
+  // Percentage columns ("62.5%") aren't numbers here, so they're never counted.
+  const isNumberCol = (i: number) => i !== dateCol && body.every((r) => toNumber(r[i] ?? "") !== null);
+  const count = (r: string[], i: number) => Math.round(toNumber(r[i] ?? "") ?? 0);
+  const out: NamedCount[] = [];
+  const totals = new Map<string, number>();
+  const addTotal = (date: string, n: number) => totals.set(date, (totals.get(date) ?? 0) + n);
+  const nameCol = header.findIndex((c, i) => i !== dateCol && o.nameColumn.test(c) && !isNumberCol(i));
+
+  if (nameCol >= 0) {
+    // One row per day and name: the count is the first number column after the names.
+    const countCol = header.findIndex((_, i) => i !== nameCol && isNumberCol(i));
+    if (countCol < 0) throw new Error(o.errors.noCount);
+    for (const r of body) {
+      const date = parseDay(r[dateCol]!)!;
+      const name = o.cleanName(r[nameCol]?.trim() ?? "");
+      if (TOTAL_NAME.test(name)) addTotal(date, count(r, countCol));
+      else if (name) out.push({ date, name, count: count(r, countCol) });
+    }
+  } else {
+    // One column per name, plus maybe a total column.
+    const columns = header
+      .map((name, i) => ({ name: o.cleanName(name.trim()), i }))
+      .filter(({ name, i }) => name && isNumberCol(i));
+    const totalCol = columns.find(({ name }) => TOTAL_NAME.test(name));
+    const named = columns.filter(({ name }) => !TOTAL_NAME.test(name));
+    if (named.length === 0) throw new Error(o.errors.noNames);
+    for (const r of body) {
+      const date = parseDay(r[dateCol]!)!;
+      for (const { name, i } of named) out.push({ date, name, count: count(r, i) });
+      if (totalCol) addTotal(date, count(r, totalCol.i));
+    }
+  }
+
+  // The same day and name twice (e.g. repeated rows) are added up.
+  const merged = new Map<string, NamedCount>();
+  for (const row of out) {
+    const key = `${row.date}\u0000${row.name}`;
+    const existing = merged.get(key);
+    if (existing) existing.count += row.count;
+    else merged.set(key, { ...row });
+  }
+  const result = [...merged.values()].sort((a, b) => a.date.localeCompare(b.date));
+  if (!result.some((r) => r.count > 0)) throw new Error("Every number in the file is 0.");
+  return { rows: result, names: [...new Set(result.map((r) => r.name))], totals };
+}
+
 export type ParsedReferrers = { rows: { date: string; referrer: string; count: number }[]; referrers: string[] };
 
 const REFERRER_COLUMN = /referr?er|source/i;
@@ -112,54 +185,83 @@ export const cleanReferrerName = (name: string) => name.replace(/\s*[-–:]?\s*(
 /**
  * Reads App Store Connect's Analytics export of Total Downloads "By App Referrer" (daily). Accepts
  * a Date column with one column per app (how App Store Connect exports it), or one row per day and
- * app with Date, App Referrer and a number column. Every day × app is returned, zeros included,
- * so the file says which days it covers.
+ * app with Date, App Referrer and a number column. A total column, if any, is left out.
  */
 export function parseAppReferrerCsv(text: string): ParsedReferrers {
-  const rows = readRows(text);
-  const headerIndex = rows.findIndex((r) => r.some((c) => /^(date|day)/i.test(c)));
-  if (headerIndex < 0) {
-    throw new Error("Couldn’t find a “Date” column. In App Store Connect pick Days, then export the chart as CSV.");
+  const { rows, names } = parseByNameCsv(text, {
+    nameColumn: REFERRER_COLUMN,
+    cleanName: cleanReferrerName,
+    errors: {
+      noDate: "Couldn’t find a “Date” column. In App Store Connect pick Days, then export the chart as CSV.",
+      noCount: "No downloads column found next to the app names.",
+      noNames: "No app columns found next to the dates. Export the chart “By App Referrer”.",
+    },
+  });
+  return { rows: rows.map((r) => ({ date: r.date, referrer: r.name, count: r.count })), referrers: names };
+}
+
+export type PlayUtmKind = "source" | "campaign";
+
+/** Installs Play Console puts in a total but not in a column: sources or campaigns not ticked before exporting. */
+export const PLAY_UTM_NOT_EXPORTED = "Other (not in export)";
+
+const PLAY_UTM = {
+  // Exact header only: "All UTM sources (% of total)" is a percentage column, not the names.
+  source: { label: "UTM source", other: "UTM campaign", nameColumn: /^(utm.?)?source$/i },
+  campaign: { label: "UTM campaign", other: "UTM source", nameColumn: /^(utm.?)?campaign$/i },
+} as const;
+
+/** Marks Play Console's "No UTM source specified" column while parsing; saved as an empty source. */
+const UNTAGGED = "\u0001untagged";
+
+/** Column names as Play Console shows them, without a "Store listing acquisitions …:" prefix if the export adds one. */
+function cleanPlayUtmName(name: string) {
+  const n = name.replace(/^store listing acquisitions\b[^:]*:\s*/i, "").trim();
+  return /^no utm (source|campaign)/i.test(n) ? UNTAGGED : n;
+}
+
+export type ParsedPlayUtm = {
+  /** One row per day and name; untagged installs have an empty name. */
+  rows: NamedCount[];
+  days: string[];
+  /** Acquisitions in Play Console's total that no column in the file covers. */
+  notExported: number;
+};
+
+/**
+ * Reads a Play Console Statistics export of Store listing acquisitions, daily, split "by UTM source"
+ * or "by UTM campaign". When the file has Play Console's total column, whatever the ticked
+ * sources/campaigns don't add up to is kept as PLAY_UTM_NOT_EXPORTED, so the day totals still match.
+ */
+export function parsePlayUtmCsv(text: string, kind: PlayUtmKind): ParsedPlayUtm {
+  const want = PLAY_UTM[kind];
+  const mentions = (k: PlayUtmKind) => new RegExp(`utm ${k}`, "i").test(text);
+  if (!mentions(kind) && mentions(kind === "source" ? "campaign" : "source")) {
+    throw new Error(`This file is split by ${want.other}, not ${want.label}. Put it in the other box.`);
   }
-  const header = rows[headerIndex]!;
-  const dateCol = header.findIndex((c) => /^(date|day)/i.test(c));
-  const body = rows.slice(headerIndex + 1).filter((r) => parseDay(r[dateCol] ?? "") !== null);
-  if (body.length === 0) throw new Error("No dated rows found in the file.");
+  const { rows, totals } = parseByNameCsv(text, {
+    nameColumn: want.nameColumn,
+    cleanName: cleanPlayUtmName,
+    errors: {
+      noDate:
+        "Couldn’t find a “Date” column. In Play Console set the interval to Daily, then Export report → Export time series (CSV), not “change analysis”.",
+      noCount: `No acquisitions column found next to the ${want.label} names.`,
+      noNames: `No ${want.label} columns found next to the dates. Set “by” to ${want.label} before exporting.`,
+    },
+  });
 
-  const out: ParsedReferrers["rows"] = [];
-  const referrerCol = header.findIndex((c, i) => i !== dateCol && REFERRER_COLUMN.test(c));
-  const numberCol = (r: string[]) => (i: number) => i !== dateCol && i !== referrerCol && toNumber(r[i] ?? "") !== null;
-
-  if (referrerCol >= 0) {
-    // One row per day and app: the count is the first number column after the names.
-    const countCol = header.findIndex((_, i) => body.every((r) => numberCol(r)(i)));
-    if (countCol < 0) throw new Error("No downloads column found next to the app names.");
-    for (const r of body) {
-      const referrer = cleanReferrerName(r[referrerCol]?.trim() ?? "");
-      if (referrer) out.push({ date: parseDay(r[dateCol]!)!, referrer, count: Math.round(toNumber(r[countCol] ?? "") ?? 0) });
+  const named = new Map<string, number>();
+  for (const r of rows) named.set(r.date, (named.get(r.date) ?? 0) + r.count);
+  let notExported = 0;
+  const out = rows.map((r) => ({ ...r, name: r.name === UNTAGGED ? "" : r.name }));
+  for (const [date, total] of totals) {
+    const missing = total - (named.get(date) ?? 0);
+    if (missing > 0) {
+      out.push({ date, name: PLAY_UTM_NOT_EXPORTED, count: missing });
+      notExported += missing;
     }
-  } else {
-    // One column per app; a total column, if any, is left out.
-    const apps = header
-      .map((name, i) => ({ name: cleanReferrerName(name.trim()), i }))
-      .filter(({ name, i }) => i !== dateCol && name && !/^(all|total)\b/i.test(name) && body.every((r) => numberCol(r)(i)));
-    if (apps.length === 0) throw new Error("No app columns found next to the dates. Export the chart “By App Referrer”.");
-    for (const r of body) {
-      for (const { name, i } of apps) out.push({ date: parseDay(r[dateCol]!)!, referrer: name, count: Math.round(toNumber(r[i] ?? "") ?? 0) });
-    }
   }
-
-  // The same day and app twice (e.g. repeated rows) are added up.
-  const merged = new Map<string, ParsedReferrers["rows"][number]>();
-  for (const row of out) {
-    const key = `${row.date}\u0000${row.referrer}`;
-    const existing = merged.get(key);
-    if (existing) existing.count += row.count;
-    else merged.set(key, { ...row });
-  }
-  const result = [...merged.values()].sort((a, b) => a.date.localeCompare(b.date));
-  if (!result.some((r) => r.count > 0)) throw new Error("Every number in the file is 0.");
-  return { rows: result, referrers: [...new Set(result.map((r) => r.referrer))] };
+  return { rows: out, days: [...new Set(out.map((r) => r.date))].sort(), notExported };
 }
 
 export type ParsedReferralCodes = { total: number; codes: number; used: number };

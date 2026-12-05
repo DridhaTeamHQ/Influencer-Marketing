@@ -4,24 +4,32 @@ import { connection } from "next/server";
 import {
   ChevronRightIcon,
   FileSpreadsheetIcon,
+  TagsIcon,
   TicketIcon,
   Trash2Icon,
   UserMinusIcon,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
-import { AppReferrerForm, DeletionsTotalForm, PlayUninstallsForm, ReferralForm } from "@/components/stores/import-forms";
+import {
+  AppReferrerForm,
+  DeletionsTotalForm,
+  PlayUninstallsForm,
+  PlayUtmForm,
+  ReferralForm,
+} from "@/components/stores/import-forms";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { prisma } from "@/lib/prisma";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
-import { APPLE_REFERRER_REPORTS, daysAgo, isoDay } from "@/lib/stores/shared";
+import { APPLE_REFERRER_REPORTS, PLAY_UTM_REPORTS, daysAgo, isoDay } from "@/lib/stores/shared";
 import { PLAY_IMPORT_REPORT, deletionsLeftOut } from "@/lib/stores/stats";
 
 const DESCRIPTION = "Numbers the store APIs don’t give. Pick what you want to add.";
 
 /** Everything that can be imported or typed in, in list order. */
 const SECTIONS = {
+  utm: { title: "Play UTM CSV (daily)", store: "Play Store", icon: TagsIcon },
   deletions: { title: "App Store deletions", store: "App Store", icon: Trash2Icon },
   referrers: { title: "App Store referrer CSV", store: "App Store", icon: FileSpreadsheetIcon },
   uninstalls: { title: "Uninstalls CSV", store: "Play Store", icon: UserMinusIcon },
@@ -65,18 +73,22 @@ const latestDay = async (report: string) => {
 async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">, "searchParams">) {
   await connection();
   const requested = (await searchParams).section;
-  const section: Section = typeof requested === "string" && requested in SECTIONS ? (requested as Section) : "deletions";
+  const section: Section = typeof requested === "string" && requested in SECTIONS ? (requested as Section) : "utm";
 
-  const [deletions, referrersTo, uninstallsTo, referral] = await Promise.all([
+  const [deletions, referrersTo, uninstallsTo, referral, utmSourceTo, utmCampaignTo] = await Promise.all([
     deletionsLeftOut(),
     latestDay(APPLE_REFERRER_REPORTS.CSV),
     latestDay(PLAY_IMPORT_REPORT),
     prisma.referralDownload.findFirst({ orderBy: { date: "desc" }, select: { date: true } }),
+    latestDay(PLAY_UTM_REPORTS.source),
+    latestDay(PLAY_UTM_REPORTS.campaign),
   ]);
   const today = daysAgo(0);
+  const utmStatus = (label: string, day: string | null) => `${label} ${day ? `up to ${shortDate(day)}` : "not uploaded"}`;
 
   /** What's saved so far, shown under each row's title. */
   const status: Record<Section, string> = {
+    utm: `${utmStatus("Source", utmSourceTo)} · ${utmStatus("Campaign", utmCampaignTo)}`,
     deletions: deletions ? `${deletions.total} all time, up to ${shortDate(deletions.asOf)}` : "Nothing entered yet",
     referrers: referrersTo ? `Imported up to ${shortDate(referrersTo)}` : "Not imported yet",
     uninstalls: uninstallsTo ? `Imported up to ${shortDate(uninstallsTo)}` : "Not imported yet",
@@ -124,6 +136,43 @@ async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">
           })}
         </ul>
       </Card>
+
+      {section === "utm" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Play Store · UTM CSV</CardTitle>
+            <CardDescription>
+              Google’s automatic report puts small sources (like instagram) and every influencer campaign into “Other”. Play
+              Console’s own export names each one. Upload it daily; for the days in the file it replaces the automatic numbers
+              on the Stores page and on each influencer’s Downloads card.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Steps>
+              <li>
+                Play Console → DailyMattr → <B>Statistics</B>.
+              </li>
+              <li>
+                Metric <B>Store listing acquisitions</B>, <B>Per interval</B>, <B>Daily</B> (click Edit next to the metric to
+                change it).
+              </li>
+              <li>
+                Dates: <B>Last 7 days</B> is enough when you upload daily (or Last 28 days to catch up).
+              </li>
+              <li>
+                Set “by” to <B>UTM source</B>, open the “… UTM sources” chip and <B>tick every source</B>. Then Export report
+                → <B>Export time series (CSV)</B>. This is file 1.
+              </li>
+              <li>
+                Change “by” to <B>UTM campaign</B>, tick every campaign, and Export report → <B>Export time series (CSV)</B>{" "}
+                again. This is file 2.
+              </li>
+              <li>Pick both files below and click Import.</li>
+            </Steps>
+            <PlayUtmForm />
+          </CardContent>
+        </Card>
+      )}
 
       {section === "deletions" && (
         <Card>

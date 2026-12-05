@@ -1,7 +1,15 @@
 import { prisma } from "@/lib/prisma";
 import type { AppStore, StoreStatSplit } from "@/lib/generated/prisma/enums";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
-import { APPLE_DELETIONS_TOTAL_REPORT, APPLE_REFERRER_REPORTS, countryName, daysAgo, dbDate, isoDay } from "@/lib/stores/shared";
+import {
+  APPLE_DELETIONS_TOTAL_REPORT,
+  APPLE_REFERRER_REPORTS,
+  PLAY_UTM_REPORTS,
+  countryName,
+  daysAgo,
+  dbDate,
+  isoDay,
+} from "@/lib/stores/shared";
 import { cleanReferrerName } from "@/lib/stores/store-import";
 
 /**
@@ -114,6 +122,25 @@ async function breakdown(
 const hasRows = async (store: AppStore, source: Source) =>
   (await prisma.storeStat.count({ where: where(store, source), take: 1 })) > 0;
 
+/** Days in the range that a report has rows for, oldest first. */
+async function daysWith(store: AppStore, source: Source, between: Between) {
+  const rows = await prisma.storeStat.findMany({
+    where: where(store, source, between),
+    distinct: ["date"],
+    select: { date: true },
+    orderBy: { date: "asc" },
+  });
+  return rows.map((r) => isoDay(r.date));
+}
+
+/** Says where a Play UTM breakdown's numbers came from: uploaded Play Console CSVs and/or Google's report. */
+function playUtmNote(label: string, csvDays: string[]) {
+  if (csvDays.length === 0) {
+    return `${PLAY_LISTING.note} Google’s report adds every small ${label} into “Other”. Upload Play Console’s “by ${label}” CSV on the Import page to name each one.`;
+  }
+  return `For ${csvDays.length} day${csvDays.length === 1 ? "" : "s"} between ${csvDays[0]} and ${csvDays.at(-1)} these come from your uploaded Play Console CSV and match Play Console (that CSV has no visitors). Other days: ${PLAY_LISTING.note} Google’s report adds small ones into “Other”.`;
+}
+
 /** Takes the listed metrics from `b`, the rest from `a`. */
 function pick(a: Totals, b: Totals, fromB: Metric[]): Totals {
   const out = { ...a };
@@ -167,7 +194,18 @@ async function googlePlayReport(range: StoreRange): Promise<StoreReport> {
   const installs: Source = { report: "play_installs", split: "TOTAL" };
   const listing: Source = { report: "play_store_listing", split: "SOURCE" };
   const imported: Source = { report: PLAY_IMPORT_REPORT, split: "TOTAL" };
-  const hasInstalls = await hasRows(store, installs);
+  const sourceCsv: Source = { report: PLAY_UTM_REPORTS.source, split: "SOURCE" };
+  const campaignCsv: Source = { report: PLAY_UTM_REPORTS.campaign, split: "SOURCE" };
+  const [hasInstalls, sourceCsvDays, campaignCsvDays] = await Promise.all([
+    hasRows(store, installs),
+    daysWith(store, sourceCsv, current),
+    daysWith(store, campaignCsv, current),
+  ]);
+  /** Uploaded CSV numbers for the days they cover, Google's report for the rest. */
+  const utmBreakdown = (field: "utmSource" | "utmCampaign", label: (v: string) => string, csv: Source, csvDays: string[]) =>
+    csvDays.length
+      ? breakdown(store, csv, current, field, label, { source: listing, days: { except: csvDays } })
+      : breakdown(store, listing, current, field, label);
   // Google's own uninstall numbers win; the CSV import only fills in until they exist.
   const useImport = !hasInstalls && (await hasRows(store, imported));
   const main = hasInstalls ? installs : listing;
@@ -199,8 +237,8 @@ async function googlePlayReport(range: StoreRange): Promise<StoreReport> {
       sum(store, main, previous),
       sum(store, listing, previous),
       sum(store, imported, previous),
-      breakdown(store, listing, current, "utmSource", noSource),
-      breakdown(store, listing, current, "utmCampaign", noCampaign),
+      utmBreakdown("utmSource", noSource, sourceCsv, sourceCsvDays),
+      utmBreakdown("utmCampaign", noCampaign, campaignCsv, campaignCsvDays),
       breakdown(store, listing, current, "channel"),
       breakdown(store, hasInstalls ? { report: "play_installs", split: "COUNTRY" } : { report: "play_store_listing", split: "COUNTRY" }, current, "country", (c) => countryName(c) || "Unknown"),
       dataSpan(store),
@@ -264,8 +302,23 @@ async function googlePlayReport(range: StoreRange): Promise<StoreReport> {
       active: activeAccuracy,
     },
     breakdowns: [
-      { key: "utmSource", title: "UTM source", rows: sources, ...PLAY_LISTING },
-      { key: "utmCampaign", title: "UTM campaign", rows: campaigns, ...PLAY_LISTING },
+      // The CSVs have no visitors, so with uploaded days only acquisitions are shown (not a column of zeros).
+      {
+        key: "utmSource",
+        title: "UTM source",
+        rows: sources,
+        ...PLAY_LISTING,
+        ...(sourceCsvDays.length && { metrics: ["downloads"] }),
+        note: playUtmNote("UTM source", sourceCsvDays),
+      },
+      {
+        key: "utmCampaign",
+        title: "UTM campaign",
+        rows: campaigns,
+        ...PLAY_LISTING,
+        ...(campaignCsvDays.length && { metrics: ["downloads"] }),
+        note: playUtmNote("UTM campaign", campaignCsvDays),
+      },
       { key: "channel", title: "Traffic source", rows: channels, ...PLAY_LISTING },
       { key: "country", title: "Country", rows: countries, ...(!hasInstalls && PLAY_LISTING) },
     ],

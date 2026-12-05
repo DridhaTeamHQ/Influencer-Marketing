@@ -75,6 +75,16 @@ export const APPLE_REFERRER_REPORTS = {
   CSV: "apple_referrer_csv",
 } as const;
 
+/**
+ * Store listing acquisitions from Play Console Statistics CSVs, "by UTM source" and "by UTM campaign".
+ * Google's own report adds every small source/campaign into "Other"; these name each one, so for
+ * the days they cover they replace that report's UTM numbers.
+ */
+export const PLAY_UTM_REPORTS = {
+  source: "play_console_utm_source",
+  campaign: "play_console_utm_campaign",
+} as const;
+
 /** One row headed for the StoreStat table. */
 export type StatRow = {
   split: StoreStatSplit;

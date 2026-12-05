@@ -6,9 +6,18 @@ import { prisma } from "@/lib/prisma";
 import type { AppStore } from "@/lib/generated/prisma/enums";
 import { routes } from "@/lib/routes";
 import { requireSection } from "@/lib/session";
-import { APPLE_DELETIONS_TOTAL_REPORT, APPLE_REFERRER_REPORTS, dbDate, errorMessage } from "@/lib/stores/shared";
+import { APPLE_DELETIONS_TOTAL_REPORT, APPLE_REFERRER_REPORTS, PLAY_UTM_REPORTS, dbDate, errorMessage } from "@/lib/stores/shared";
 import { PLAY_IMPORT_REPORT, deletionsLeftOut } from "@/lib/stores/stats";
-import { decodeCsv, parseAppReferrerCsv, parseDailyCountCsv, parseReferralCodesCsv } from "@/lib/stores/store-import";
+import {
+  PLAY_UTM_NOT_EXPORTED,
+  decodeCsv,
+  parseAppReferrerCsv,
+  parseDailyCountCsv,
+  parsePlayUtmCsv,
+  parseReferralCodesCsv,
+  type ParsedPlayUtm,
+  type PlayUtmKind,
+} from "@/lib/stores/store-import";
 import { runSync } from "@/lib/stores/sync";
 
 /** Every action below belongs to the App Stores section. */
@@ -106,6 +115,81 @@ export async function importAppReferrers(_prev: ImportState, formData: FormData)
       ok: true,
       message: `Imported ${total.toLocaleString("en")} downloads from ${referrers.length} app${referrers.length === 1 ? "" : "s"} over ${days.length} days (${days[0]} to ${days.at(-1)}).`,
     };
+  } catch (error) {
+    return { ok: false, message: errorMessage(error) };
+  }
+}
+
+const UTM_FILES: { kind: PlayUtmKind; field: string; label: string }[] = [
+  { kind: "source", field: "sourceFile", label: "UTM source" },
+  { kind: "campaign", field: "campaignFile", label: "UTM campaign" },
+];
+
+const fmtDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** "UTM source: 1,234 acquisitions, Nov 7 – Dec 4. Top: meta_ads 400, instagram 52, …" */
+function utmSummary(label: string, parsed: ParsedPlayUtm) {
+  const byName = new Map<string, number>();
+  for (const r of parsed.rows) byName.set(r.name || "No tag", (byName.get(r.name || "No tag") ?? 0) + r.count);
+  const total = [...byName.values()].reduce((s, n) => s + n, 0);
+  const top = [...byName]
+    .filter(([name, n]) => n > 0 && name !== PLAY_UTM_NOT_EXPORTED)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([name, n]) => `${name} ${n.toLocaleString("en")}`);
+  const span = `${fmtDay(parsed.days[0]!)} – ${fmtDay(parsed.days.at(-1)!)}`;
+  const missing = parsed.notExported
+    ? ` ${parsed.notExported.toLocaleString("en")} belong to a ${label} you didn’t tick in Play Console, so they show as “${PLAY_UTM_NOT_EXPORTED}”: tick every one before exporting next time.`
+    : "";
+  return `${label}: ${total.toLocaleString("en")} acquisitions over ${parsed.days.length} days (${span}). Top: ${top.join(", ") || "none"}.${missing}`;
+}
+
+/**
+ * Imports Play Console's Store listing acquisitions CSVs, split "by UTM source" and/or "by UTM
+ * campaign" (either file or both). For the days in a file its numbers replace Google's report,
+ * which adds small sources and campaigns into "Other". Uploading the same days again replaces them.
+ */
+export async function importPlayUtm(_prev: ImportState, formData: FormData): Promise<ImportState> {
+  await requireStoreAccess();
+  const files = UTM_FILES.map((f) => ({ ...f, file: formData.get(f.field) })).filter(
+    (f): f is typeof f & { file: File } => f.file instanceof File && f.file.size > 0,
+  );
+  if (files.length === 0) return { ok: false, message: "Choose at least one CSV file: by UTM source, by UTM campaign, or both." };
+  const tooBig = files.find((f) => f.file.size > MAX_BYTES);
+  if (tooBig) return { ok: false, message: `The ${tooBig.label} file is too big (max 2 MB). Export fewer days.` };
+
+  try {
+    const parsed = await Promise.all(
+      files.map(async (f) => {
+        try {
+          return { ...f, data: parsePlayUtmCsv(decodeCsv(new Uint8Array(await f.file.arrayBuffer())), f.kind) };
+        } catch (error) {
+          throw new Error(`${f.label} file: ${errorMessage(error)}`);
+        }
+      }),
+    );
+    await prisma.$transaction(
+      parsed.flatMap(({ kind, data }) => {
+        const report = PLAY_UTM_REPORTS[kind];
+        const field = kind === "source" ? "utmSource" : "utmCampaign";
+        return [
+          prisma.storeStat.deleteMany({ where: { store: "GOOGLE_PLAY", report, date: { in: data.days.map(dbDate) } } }),
+          prisma.storeStat.createMany({
+            data: data.rows.map((r) => ({
+              store: "GOOGLE_PLAY" as const,
+              report,
+              split: "SOURCE" as const,
+              date: dbDate(r.date),
+              [field]: r.name,
+              downloads: r.count,
+            })),
+          }),
+        ];
+      }),
+    );
+    refreshStorePages();
+    return { ok: true, message: parsed.map((p) => utmSummary(p.label, p.data)).join(" ") };
   } catch (error) {
     return { ok: false, message: errorMessage(error) };
   }

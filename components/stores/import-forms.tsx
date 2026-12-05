@@ -9,6 +9,7 @@ import { toast } from "@/components/ui/toast";
 import {
   importAppReferrers,
   importPlayUninstalls,
+  importPlayUtm,
   importReferralCodes,
   saveAppleDeletions,
   type ImportState,
@@ -29,7 +30,7 @@ function useImport(action: Action, title: string, reset = true) {
     return result;
   }, {});
   const error = state.ok === false && state.message ? [{ message: state.message }] : undefined;
-  return { form, formAction, pending, error };
+  return { form, formAction, pending, error, state };
 }
 
 function SubmitButton({ pending, children }: { pending: boolean; children: React.ReactNode }) {
@@ -114,6 +115,39 @@ export function PlayUninstallsForm() {
         error={error}
         description="Days in the file replace earlier imports for the same days. Country or source columns are added up."
       />
+      <div className="flex justify-end">
+        <SubmitButton pending={pending}>Import</SubmitButton>
+      </div>
+    </form>
+  );
+}
+
+/** Play Console's Store listing acquisitions CSVs: by UTM source and/or by UTM campaign. */
+export function PlayUtmForm() {
+  const { form, formAction, pending, error, state } = useImport(importPlayUtm, "UTM numbers imported");
+  return (
+    <form ref={form} action={formAction} className="space-y-4">
+      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="utm-source-file">1. File “by UTM source”</FieldLabel>
+          <Input id="utm-source-file" name="sourceFile" type="file" accept=".csv,text/csv" />
+          <FieldDescription>Shows instagram, meta_ads, linkedin… on the Stores page.</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="utm-campaign-file">2. File “by UTM campaign”</FieldLabel>
+          <Input id="utm-campaign-file" name="campaignFile" type="file" accept=".csv,text/csv" />
+          <FieldDescription>Gives each influencer their exact Android downloads.</FieldDescription>
+        </Field>
+      </FieldGroup>
+      <FieldDescription>
+        Upload one or both. Days in a file replace earlier uploads for the same days, so overlapping dates are fine.
+      </FieldDescription>
+      <FieldError errors={error} />
+      {state.ok && state.message && (
+        <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground" role="status">
+          {state.message}
+        </p>
+      )}
       <div className="flex justify-end">
         <SubmitButton pending={pending}>Import</SubmitButton>
       </div>
