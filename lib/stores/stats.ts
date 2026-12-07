@@ -11,6 +11,7 @@ import {
   isoDay,
 } from "@/lib/stores/shared";
 import { cleanReferrerName } from "@/lib/stores/store-import";
+import { cached, STORE_TTL } from "@/lib/cache";
 
 /**
  * Store page numbers, read from the StoreStat table the syncs fill. Each store's reports cover
@@ -562,7 +563,7 @@ async function appStoreReport(range: StoreRange): Promise<StoreReport> {
   };
 }
 
-export const getStoreReport = (store: AppStore, range: StoreRange) =>
+const readGetStoreReport = (store: AppStore, range: StoreRange) =>
   store === "GOOGLE_PLAY" ? googlePlayReport(range) : appStoreReport(range);
 
 /** A day in the "Overall" view, with each store's downloads + reinstalls for the chart. */
@@ -709,7 +710,7 @@ async function downloadsUpTo(play: Source, day: string) {
  * Apple ~1), so an upload stays hidden until both stores have reached its date. Its downloads are
  * saved then, so late data can't change them afterwards.
  */
-export async function getReferralReport() {
+async function readGetReferralReport() {
   const uploads = await prisma.referralDownload.findMany({ orderBy: { date: "asc" } });
 
   const { play, accuracy } = await playDownloadsSource();
@@ -746,7 +747,7 @@ export async function getReferralReport() {
 export type DeletionsTotal = { total: number; asOf: string; reported: number; leftOut: number };
 
 /** Null until someone enters App Store Connect's all-time deletions with the pencil. */
-export async function deletionsLeftOut(): Promise<DeletionsTotal | null> {
+async function readDeletionsLeftOut(): Promise<DeletionsTotal | null> {
   const store = "APP_STORE" as const;
   const typed = await prisma.storeStat.findFirst({
     where: { store, report: APPLE_DELETIONS_TOTAL_REPORT },
@@ -757,3 +758,8 @@ export async function deletionsLeftOut(): Promise<DeletionsTotal | null> {
   const { uninstalls: reported } = await sum(store, { report: "apple_analytics", split: "SOURCE" }, { from: "2000-01-01", to: asOf });
   return { total: typed.uninstalls, asOf, reported, leftOut: Math.max(0, typed.uninstalls - reported) };
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const getStoreReport = cached("stores:getStoreReport", readGetStoreReport, { tags: ["stores"], ttl: STORE_TTL });
+export const getReferralReport = cached("stores:getReferralReport", readGetReferralReport, { tags: ["stores", "links"], ttl: STORE_TTL });
+export const deletionsLeftOut = cached("stores:deletionsLeftOut", readDeletionsLeftOut, { tags: ["stores"], ttl: STORE_TTL });

@@ -2,6 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { routes } from "@/lib/routes";
 import { decrypt, encrypt } from "@/lib/social/token-crypto";
 import { countryName, errorMessage, missingEnv } from "@/lib/stores/shared";
+import { cached, SOCIAL_TTL } from "@/lib/cache";
+import { invalidate } from "@/lib/cache";
 
 /**
  * Our YouTube channel, signed in with Google (OAuth). Both APIs are free:
@@ -86,6 +88,7 @@ export async function completeSignIn(origin: string, code: string) {
     create: { platform: PLATFORM, ...data },
     update: { ...data, connectedAt: new Date() },
   });
+  await invalidate("social");
 }
 
 export function getConnection() {
@@ -97,6 +100,7 @@ export async function disconnect() {
   token = null;
   if (!connection) return;
   await prisma.socialConnection.delete({ where: { platform: PLATFORM } });
+  await invalidate("social");
   // Also tell Google, so the app disappears from the account's permissions. Fine if it fails.
   try {
     await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(decrypt(connection.refreshToken))}`, {
@@ -153,7 +157,7 @@ export type Channel = {
   uploadsPlaylist: string | null;
 };
 
-export async function getChannel(): Promise<Channel | null> {
+async function readGetChannel(): Promise<Channel | null> {
   const body = await google<{ items?: ChannelItem[] }>(`${DATA_API}/channels`, {
     part: "snippet,statistics,contentDetails",
     mine: "true",
@@ -226,7 +230,7 @@ type VideoItem = {
 };
 
 /** The latest uploads, newest first. */
-export async function getRecentVideos(uploadsPlaylist: string | null, count = 12) {
+async function readGetRecentVideos(uploadsPlaylist: string | null, count = 12) {
   if (!uploadsPlaylist) return [];
   // YouTube sends 50 at most per page (1 quota unit each).
   const ids: string[] = [];
@@ -353,7 +357,7 @@ export type YoutubeReport = {
 };
 
 /** Everything the analytics page shows for one date range, fetched in parallel. */
-export async function getYoutubeReport(range: { from: string; to: string; prevFrom: string; prevTo: string }, days: string[]): Promise<YoutubeReport> {
+async function readGetYoutubeReport(range: { from: string; to: string; prevFrom: string; prevTo: string }, days: string[]): Promise<YoutubeReport> {
   const { from, to } = range;
   const [current, prev, daily, traffic, countries, devices, audience, top] = await Promise.all([
     totals(from, to),
@@ -429,3 +433,8 @@ export async function getYoutubeReport(range: { from: string; to: string; prevFr
     topVideos,
   };
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const getChannel = cached("youtube:getChannel", readGetChannel, { tags: ["social"], ttl: SOCIAL_TTL });
+export const getRecentVideos = cached("youtube:getRecentVideos", readGetRecentVideos, { tags: ["social"], ttl: SOCIAL_TTL });
+export const getYoutubeReport = cached("youtube:getYoutubeReport", readGetYoutubeReport, { tags: ["social"], ttl: SOCIAL_TTL });

@@ -1,6 +1,5 @@
 import { ArrowDownRightIcon, ArrowUpRightIcon } from "lucide-react";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /** Accent colors match the chart series: Android, iOS, others, signups. */
@@ -52,11 +51,11 @@ export function StatCard({
           </CardAction>
         )}
       </CardHeader>
-      <CardContent className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <CardContent className="flex items-start gap-1.5 text-xs text-muted-foreground">
         {change !== undefined && (
           <span
             className={cn(
-              "inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium",
+              "inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium",
               change === null || change > 0
                 ? "bg-primary/10 text-primary dark:bg-primary/30 dark:text-primary-foreground"
                 : change < 0
@@ -78,15 +77,7 @@ export function StatCard({
             )}
           </span>
         )}
-        {hint && (
-          // Hints get cut off on narrow cards; hovering shows the full text.
-          <Tooltip>
-            <TooltipTrigger render={<span />} className="min-w-0 cursor-default truncate">
-              {hint}
-            </TooltipTrigger>
-            <TooltipContent>{hint}</TooltipContent>
-          </Tooltip>
-        )}
+        {hint && <span className="min-w-0">{hint}</span>}
       </CardContent>
     </Card>
   );

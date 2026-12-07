@@ -3,6 +3,7 @@ import { routes } from "@/lib/routes";
 import { clearSnapshots } from "@/lib/social/snapshots";
 import { decrypt, encrypt } from "@/lib/social/token-crypto";
 import { countryName, isoDay, mapLimit, missingEnv } from "@/lib/stores/shared";
+import { invalidate } from "@/lib/cache";
 
 /**
  * Our Instagram account, signed in with Instagram ("Instagram API with Instagram Login": free, no
@@ -121,6 +122,7 @@ export async function completeSignIn(origin: string, code: string) {
     create: { platform: PLATFORM, ...data },
     update: { ...data, connectedAt: new Date() },
   });
+  await invalidate("social");
   // It may be another account; don't show the old one's saved numbers.
   await clearSnapshots(PLATFORM);
 }
@@ -133,6 +135,7 @@ export function getConnection() {
 export async function disconnect() {
   cached = null;
   await prisma.socialConnection.deleteMany({ where: { platform: PLATFORM } });
+  await invalidate("social");
   await clearSnapshots(PLATFORM);
 }
 

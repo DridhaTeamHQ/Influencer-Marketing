@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { AppStore } from "@/lib/generated/prisma/enums";
 import { isoDay } from "@/lib/stores/shared";
+import { cached, STORE_TTL } from "@/lib/cache";
 
 export type RankingEntry = { id: string; store: AppStore; date: string; rank: number };
 
@@ -20,7 +21,7 @@ export const isOurApp = (name: string) => /daily\s*-?\s*mattr/i.test(name);
 export type ChartList = { date: string; entries: { rank: number; appName: string; developer: string; ours: boolean }[] };
 
 /** The latest top-chart list saved for the store, or null. */
-export async function getLatestChart(store: AppStore): Promise<ChartList | null> {
+async function readGetLatestChart(store: AppStore): Promise<ChartList | null> {
   const latest = await prisma.storeChartEntry.findFirst({ where: { store }, orderBy: { date: "desc" }, select: { date: true } });
   if (!latest) return null;
   const rows = await prisma.storeChartEntry.findMany({ where: { store, date: latest.date }, orderBy: { rank: "asc" } });
@@ -39,7 +40,7 @@ export type RankingSummary = {
 };
 
 /** The store's latest position and the ones before it; null until one is entered. */
-export async function getRankingSummary(store: AppStore): Promise<RankingSummary | null> {
+async function readGetRankingSummary(store: AppStore): Promise<RankingSummary | null> {
   const list = await getRankings(store, 30);
   if (!list.length) return null;
   return {
@@ -48,3 +49,7 @@ export async function getRankingSummary(store: AppStore): Promise<RankingSummary
     history: list.toReversed().map((e) => ({ date: e.date, rank: e.rank })),
   };
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const getLatestChart = cached("rankings:getLatestChart", readGetLatestChart, { tags: ["stores"], ttl: STORE_TTL });
+export const getRankingSummary = cached("rankings:getRankingSummary", readGetRankingSummary, { tags: ["stores"], ttl: STORE_TTL });

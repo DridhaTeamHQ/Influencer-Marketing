@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { PAGE_SIZE, type ListPlatform, type ListSort, type ListStatus } from "@/lib/list-params";
+import { cached, CLICKS_TTL } from "@/lib/cache";
 
 export const RANGES = { "7d": 7, "30d": 30, "90d": 90 } as const;
 export type RangeKey = keyof typeof RANGES;
@@ -53,7 +54,7 @@ type SummaryRow = {
  * Every headline number for the period and the period before it, in a single query.
  * Android and iOS are tracked on their own; everything else (Windows, Mac, …) counts as "others".
  */
-export async function getSummary(range: RangeKey, filter: Filter = {}) {
+async function readGetSummary(range: RangeKey, filter: Filter = {}) {
   const { start, prevStart } = rangeBounds(range);
   const today = startOfUtcDay(new Date());
 
@@ -95,7 +96,7 @@ export type DailyPoint = {
   signups: number;
 };
 
-export async function getDailyClicks(range: RangeKey, filter: Filter = {}): Promise<DailyPoint[]> {
+async function readGetDailyClicks(range: RangeKey, filter: Filter = {}): Promise<DailyPoint[]> {
   const { days, start } = rangeBounds(range);
 
   const [rows, signupRows] = await Promise.all([
@@ -138,7 +139,7 @@ export async function getDailyClicks(range: RangeKey, filter: Filter = {}): Prom
 
 // ---------- Breakdowns ----------
 
-export async function getTopValues(
+async function readGetTopValues(
   field: "country" | "referrer" | "browser",
   range: RangeKey,
   filter: Filter = {},
@@ -173,7 +174,7 @@ export type LeaderboardRow = {
 };
 
 /** Influencers ranked by clicks in the period, with their platform split and signups. */
-export async function getLeaderboard(range: RangeKey, limit = 10) {
+async function readGetLeaderboard(range: RangeKey, limit = 10) {
   const { start } = rangeBounds(range);
   return prisma.$queryRaw<LeaderboardRow[]>`
     WITH clicks AS (
@@ -224,7 +225,7 @@ export type InfluencerListRow = {
   last7: number;
 };
 
-export async function getInfluencerList(opts: {
+async function readGetInfluencerList(opts: {
   q: string;
   status: ListStatus;
   sort: ListSort;
@@ -303,7 +304,7 @@ async function sumSignups(from: Date, to: Date | undefined, filter: Filter) {
   return _sum.count ?? 0;
 }
 
-export async function getSignupSummary(range: RangeKey, filter: Filter = {}) {
+async function readGetSignupSummary(range: RangeKey, filter: Filter = {}) {
   const { start, prevStart } = rangeBounds(range);
   const [signups, prevSignups] = await Promise.all([
     sumSignups(start, undefined, filter),
@@ -326,7 +327,7 @@ export function percentChange(current: number, previous: number) {
 
 type PartnerSummaryRow = Omit<SummaryRow, "clicksToday"> & { linkedin: number; prevLinkedin: number };
 
-export async function getPartnerSummary(range: RangeKey, linkId: string) {
+async function readGetPartnerSummary(range: RangeKey, linkId: string) {
   const { start, prevStart } = rangeBounds(range);
 
   const [row] = await prisma.$queryRaw<PartnerSummaryRow[]>`
@@ -356,7 +357,7 @@ export async function getPartnerSummary(range: RangeKey, linkId: string) {
   return { ...row, others, prevOthers };
 }
 
-export async function getPartnerDailyClicks(range: RangeKey, linkId: string): Promise<DailyPoint[]> {
+async function readGetPartnerDailyClicks(range: RangeKey, linkId: string): Promise<DailyPoint[]> {
   const { days, start } = rangeBounds(range);
 
   const rows = await prisma.$queryRaw<{ day: Date; clicks: number; android: number; ios: number; unique: number }[]>`
@@ -381,7 +382,7 @@ export async function getPartnerDailyClicks(range: RangeKey, linkId: string): Pr
   });
 }
 
-export async function getPartnerTopValues(
+async function readGetPartnerTopValues(
   field: "country" | "referrer" | "browser",
   range: RangeKey,
   linkId: string,
@@ -397,3 +398,14 @@ export async function getPartnerTopValues(
   });
   return rows.map((r) => ({ label: r[field] ?? "Unknown", clicks: r._count._all }));
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const getSummary = cached("analytics:getSummary", readGetSummary, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getDailyClicks = cached("analytics:getDailyClicks", readGetDailyClicks, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getTopValues = cached("analytics:getTopValues", readGetTopValues, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getLeaderboard = cached("analytics:getLeaderboard", readGetLeaderboard, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getInfluencerList = cached("analytics:getInfluencerList", readGetInfluencerList, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getSignupSummary = cached("analytics:getSignupSummary", readGetSignupSummary, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getPartnerSummary = cached("analytics:getPartnerSummary", readGetPartnerSummary, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getPartnerDailyClicks = cached("analytics:getPartnerDailyClicks", readGetPartnerDailyClicks, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getPartnerTopValues = cached("analytics:getPartnerTopValues", readGetPartnerTopValues, { tags: ["clicks", "links"], ttl: CLICKS_TTL });

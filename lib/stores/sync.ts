@@ -4,6 +4,7 @@ import { appStoreMissingEnv, syncAppStore } from "@/lib/stores/app-store";
 import { syncStoreChart } from "@/lib/stores/charts";
 import { googlePlayMissingEnv, syncGooglePlay } from "@/lib/stores/google-play";
 import { errorMessage } from "@/lib/stores/shared";
+import { invalidate } from "@/lib/cache";
 
 /** Store reports change at most a few times a day, so a sync older than this runs again. */
 const STALE_AFTER_MS = 3 * 3_600_000;
@@ -67,6 +68,7 @@ export function runSync(store: AppStore, oidcToken: string | null) {
       update: { error, syncedAt: new Date() },
     });
     await chart;
+    await invalidate("stores");
   })().finally(() => running.delete(store));
   running.set(store, job);
   return job;

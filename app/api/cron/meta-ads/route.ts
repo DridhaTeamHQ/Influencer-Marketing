@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { syncMetaAds } from "@/lib/ads/meta-ads-sync";
 import { routes } from "@/lib/routes";
+import { invalidate } from "@/lib/cache";
 
 export const maxDuration = 180;
 
@@ -12,6 +13,9 @@ export async function GET(request: Request) {
   }
 
   const result = await syncMetaAds("daily");
-  if (result.status !== "skipped") revalidatePath(routes.ads);
+  if (result.status !== "skipped") {
+    await invalidate("ads");
+    revalidatePath(routes.ads);
+  }
   return Response.json(result, { status: result.status === "failed" ? 502 : 200 });
 }

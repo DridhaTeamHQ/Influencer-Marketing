@@ -2,6 +2,7 @@ import { getLinkResults } from "@/lib/ads/link-results";
 import { GOOGLE_ADS_PLATFORM, snapshot } from "@/lib/social/snapshots";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
 import { missingEnv } from "@/lib/stores/shared";
+import { cached, ADS_TTL } from "@/lib/cache";
 
 /**
  * Our Google Ads account, read through the Google Ads API (REST, GAQL queries), read-only.
@@ -226,7 +227,7 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
 }
 
 /** The saved copy for this range, read from Google first when it's over an hour old. */
-export const loadGoogleAds = (range: StoreRange) =>
+const readLoadGoogleAds = (range: StoreRange) =>
   snapshot(GOOGLE_ADS_PLATFORM, `google-ads:${range.from}:${range.to}`, () => readGoogleAds(range), { maxAgeMs: MAX_AGE });
 
 /**
@@ -236,3 +237,6 @@ export const loadGoogleAds = (range: StoreRange) =>
 export const GOOGLE_LINK_CODE = "google";
 
 export const getGoogleResults = (range: StoreRange) => getLinkResults(GOOGLE_LINK_CODE, range);
+
+// Cached in Redis; see lib/cache.ts.
+export const loadGoogleAds = cached("google-ads:loadGoogleAds", readLoadGoogleAds, { tags: ["ads"], ttl: ADS_TTL });

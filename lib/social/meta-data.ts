@@ -2,6 +2,7 @@ import { getFacebookAccount, getFacebookInsights, type FacebookReport, type Page
 import { getInstagramAccount, getInstagramInsights, type InstagramReport, type Profile } from "@/lib/social/instagram";
 import { snapshot, type Snapshot } from "@/lib/social/snapshots";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
+import { cached, SOCIAL_TTL } from "@/lib/cache";
 
 /**
  * What the Instagram and Facebook pages (and the overview) show, from the saved daily copies in
@@ -24,7 +25,7 @@ function freshness(...pieces: Snapshot<unknown>[]): Freshness {
   };
 }
 
-export async function loadInstagram(range: StoreRange): Promise<Freshness & { profile: Profile; report: InstagramReport }> {
+async function readLoadInstagram(range: StoreRange): Promise<Freshness & { profile: Profile; report: InstagramReport }> {
   const [account, insights] = await Promise.all([
     snapshot("INSTAGRAM", "account", getInstagramAccount),
     snapshot("INSTAGRAM", insightsKey(range), () => getInstagramInsights(range, rangeDays(range))),
@@ -33,10 +34,14 @@ export async function loadInstagram(range: StoreRange): Promise<Freshness & { pr
   return { profile, report: { ...insights.data, ...rest }, ...freshness(account, insights) };
 }
 
-export async function loadFacebook(range: StoreRange): Promise<Freshness & { page: Page; report: FacebookReport }> {
+async function readLoadFacebook(range: StoreRange): Promise<Freshness & { page: Page; report: FacebookReport }> {
   const [account, insights] = await Promise.all([
     snapshot("FACEBOOK", "account", getFacebookAccount),
     snapshot("FACEBOOK", insightsKey(range), () => getFacebookInsights(range, rangeDays(range))),
   ]);
   return { page: account.data.page, report: { ...insights.data, posts: account.data.posts }, ...freshness(account, insights) };
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const loadInstagram = cached("social:loadInstagram", readLoadInstagram, { tags: ["social"], ttl: SOCIAL_TTL });
+export const loadFacebook = cached("social:loadFacebook", readLoadFacebook, { tags: ["social"], ttl: SOCIAL_TTL });

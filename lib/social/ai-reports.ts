@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { NO_CAPTION, getContentReport, type AnalysedPost, type ContentReport } from "@/lib/social/content-analysis";
 import type { PlatformKey } from "@/lib/social/overview";
 import { errorMessage } from "@/lib/stores/shared";
+import { cached, SOCIAL_TTL } from "@/lib/cache";
+import { invalidate } from "@/lib/cache";
 
 /**
  * The AI analysis behind the "Trending" tile on each platform page. The weekly cron
@@ -11,6 +13,7 @@ import { errorMessage } from "@/lib/stores/shared";
 
 async function save(report: ContentReport, trigger: "weekly" | "manual") {
   await prisma.aiReport.create({ data: { kind: "CONTENT", trigger, data: report as unknown as Prisma.InputJsonValue } });
+  await invalidate("social");
 }
 
 /** The newest analysis of one platform, from a weekly run or a refresh. */
@@ -62,7 +65,7 @@ export type PlatformTrends = {
 };
 
 /** The top two categories for one platform, from all its own videos. */
-export async function getPlatformTrends(platform: PlatformKey): Promise<PlatformTrends> {
+async function readGetPlatformTrends(platform: PlatformKey): Promise<PlatformTrends> {
   const latest = await latestFor(platform);
   const analysis = latest?.analysis;
   const posts = analysis?.status === "ok" ? analysis.posts : [];
@@ -93,3 +96,6 @@ export async function runWeeklyReports() {
     return { content: errorMessage(e) };
   }
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const getPlatformTrends = cached("ai-trends:getPlatformTrends", readGetPlatformTrends, { tags: ["social"], ttl: SOCIAL_TTL });

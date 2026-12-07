@@ -16,6 +16,7 @@ import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { FetchNowButton } from "@/components/social/fetch-now-button";
+import { NotesInfo } from "@/components/stores/accuracy-badge";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -103,18 +104,13 @@ export async function MetaAdsDashboard({ range, report }: { range: StoreRange; r
     );
   }
   const { account, totals, daily, campaigns } = loaded.data;
-  const metaInstalls = loaded.appInstalls;
   const prev = loaded.partial ? null : loaded.data.prev;
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency, maximumFractionDigits: 2 });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
 
   // Our side, per day, next to Meta's spend.
   const trackingByDate = new Map(results?.daily.map((day) => [day.date, day]));
-  const days = daily.map((d) => ({
-    ...d,
-    ...(trackingByDate.get(d.date) ?? { clicks: 0, androidClicks: 0, iosClicks: 0, installs: null }),
-    metaInstalls: metaInstalls?.byDay.get(d.date),
-  }));
+  const days = daily.map((d) => ({ ...d, ...(trackingByDate.get(d.date) ?? { clicks: 0, androidClicks: 0, iosClicks: 0, installs: null }) }));
   const ourClicks = days.reduce((s, d) => s + d.clicks, 0);
   const androidClicks = days.reduce((s, d) => s + d.androidClicks, 0);
   const iosClicks = days.reduce((s, d) => s + d.iosClicks, 0);
@@ -200,30 +196,6 @@ export async function MetaAdsDashboard({ range, report }: { range: StoreRange; r
           hint={totals.reach == null ? "Available for synced presets and single days" : "Times each person saw the ads, on average"}
         />
       </Section>
-
-      <Section title="Meta-attributed app results">
-        <StatCard
-          icon={<DownloadIcon />}
-          accent="android"
-          label="Meta app installs"
-          value={metaInstalls?.count == null ? "—" : formatNumber(metaInstalls.count)}
-          hint={metaInstalls?.count == null ? "No app installs reported in the saved Meta data" : "Installs attributed to ads by Meta"}
-        />
-        <StatCard
-          icon={<WalletIcon />}
-          accent="signups"
-          label="Meta cost per install"
-          value={fmtMoney(metaInstalls?.costPerInstall ?? null)}
-          hint={range.from === range.to ? "Daily cost reported by Meta" : "Saved Meta spend ÷ Meta-attributed installs"}
-        />
-      </Section>
-      {(metaInstalls?.partial || metaInstalls?.stale) && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {metaInstalls.partial
-            ? "Meta app results cover only the saved dates in this range."
-            : "Showing the last saved Meta app results."}
-        </p>
-      )}
 
       {results ? (
         <Section title="What the ads brought">
@@ -338,10 +310,21 @@ export async function MetaAdsDashboard({ range, report }: { range: StoreRange; r
                 <TableHead className="text-right">Spent</TableHead>
                 <TableHead className="text-right">Link clicks (Meta)</TableHead>
                 <TableHead className="text-right">Clicks (ours)</TableHead>
-                <TableHead className="text-right">Meta app installs</TableHead>
-                <TableHead className="text-right">Meta cost per install</TableHead>
                 <TableHead className="text-right">Google Play installs</TableHead>
-                <TableHead className="pr-6 text-right">Google Play cost per install</TableHead>
+                <TableHead className="pr-6 text-right">
+                  <span className="inline-flex items-center gap-1">
+                    Google Play cost per install
+                    <NotesInfo
+                      label="How Google Play cost per install is worked out"
+                      notes={[
+                        "Spent that day (from Meta) ÷ Google Play installs that day. Example: ₹1,099.11 ÷ 10 installs = ₹109.91.",
+                        "Worked out here, not reported by Meta. Installs are Google Play store listing acquisitions that came through the ad link’s UTM.",
+                        "Only Android installs through the link count, so it can read higher than the true cost. Meta and Google Play may split days in different timezones, so single days swing; longer ranges are more reliable.",
+                        "“—” means Google Play hasn’t published that day yet.",
+                      ]}
+                    />
+                  </span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -351,10 +334,6 @@ export async function MetaAdsDashboard({ range, report }: { range: StoreRange; r
                   <TableCell className="text-right tabular-nums">{money.format(d.spend)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatNumber(d.linkClicks)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatNumber(d.clicks)}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {d.metaInstalls?.count == null ? "—" : formatNumber(d.metaInstalls.count)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtMoney(d.metaInstalls?.costPerInstall ?? null)}</TableCell>
                   <TableCell className="text-right tabular-nums">{d.installs === null ? "—" : formatNumber(d.installs)}</TableCell>
                   <TableCell className="pr-6 text-right tabular-nums">
                     {d.installs === null ? "—" : fmtMoney(ratio(d.spend, d.installs))}

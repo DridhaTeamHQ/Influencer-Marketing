@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { PLAY_UTM_REPORTS } from "@/lib/stores/shared";
 import { influencerStoreUrls } from "@/lib/tracking";
+import { cached, STORE_TTL } from "@/lib/cache";
 
 /**
  * Store downloads per influencer, matched by the campaign their store links carry:
@@ -70,7 +71,7 @@ export type CampaignDownloads = {
 const PLAY_CSV_SOURCE = { store: "GOOGLE_PLAY", report: PLAY_UTM_REPORTS.campaign, split: "SOURCE" } as const;
 
 /** All-time downloads per store campaign, read once and matched per influencer. */
-export async function getCampaignDownloads(): Promise<CampaignDownloads> {
+async function readGetCampaignDownloads(): Promise<CampaignDownloads> {
   // Days with an uploaded CSV take Play's numbers from it; every other day from Google's report.
   const csvDays = (
     await prisma.storeStat.findMany({ where: PLAY_CSV_SOURCE, distinct: ["date"], select: { date: true } })
@@ -107,3 +108,6 @@ export async function getCampaignDownloads(): Promise<CampaignDownloads> {
     },
   };
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const getCampaignDownloads = cached("campaign-downloads:getCampaignDownloads", readGetCampaignDownloads, { tags: ["stores", "links"], ttl: STORE_TTL });

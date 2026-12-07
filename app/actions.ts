@@ -11,6 +11,7 @@ import { routes } from "@/lib/routes";
 import { requireSection } from "@/lib/session";
 import { InstaflowUnreachableError, fetchReelFromInstaflow } from "@/lib/instaflow";
 import { REEL_FETCHES_PER_DAY, parseReelList, reelFetchDay } from "@/lib/reels";
+import { invalidate } from "@/lib/cache";
 
 export type FormState = {
   ok?: boolean;
@@ -188,6 +189,7 @@ export async function createInfluencer(_prev: FormState, formData: FormData): Pr
     return { code, referralCode: influencer.referralCode };
   });
 
+  await invalidate("links");
   refresh();
   return {
     ok: true,
@@ -241,6 +243,7 @@ export async function updateInfluencer(
     }
   });
 
+  await invalidate("links");
   refresh();
   return { ok: true, message: "Influencer updated" };
 }
@@ -248,6 +251,7 @@ export async function updateInfluencer(
 export async function setInfluencerActive(id: string, isActive: boolean) {
   await requireInfluencerAccess();
   await prisma.influencer.update({ where: { id }, data: { isActive } });
+  await invalidate("links");
   refresh();
 }
 
@@ -263,6 +267,7 @@ export async function deleteInfluencer(id: string) {
     if (influencer.link) await retireCode(tx, influencer.link.code, influencer);
     await tx.influencer.delete({ where: { id } });
   });
+  await invalidate("links");
   redirect(routes.influencers);
 }
 
@@ -279,6 +284,7 @@ export async function addReels(influencerId: string, _prev: FormState, formData:
     data: reels.map((r) => ({ ...r, influencerId })),
     skipDuplicates: true,
   });
+  await invalidate("links");
   refresh();
   const skipped = reels.length - count;
   return {
@@ -290,6 +296,7 @@ export async function addReels(influencerId: string, _prev: FormState, formData:
 export async function deleteReel(id: string) {
   await requireInfluencerAccess();
   await prisma.reel.delete({ where: { id } });
+  await invalidate("links");
   refresh();
 }
 
@@ -352,6 +359,7 @@ export async function fetchReel(id: string): Promise<{ ok: boolean; message: str
   await requireInfluencerAccess();
   const reel = await prisma.reel.findUniqueOrThrow({ where: { id }, select: { id: true, url: true, fetchedAt: true } });
   const result = await fetchAndStoreReel(reel);
+  await invalidate("links");
   refresh();
   if (!result.ok) return { ok: false, message: result.message };
   return { ok: true, message: result.cached ? "Reel data is up to date (fetched within the last hour)" : "Reel data updated" };
@@ -370,6 +378,7 @@ export async function fetchAllReels(influencerId: string): Promise<{ ok: boolean
     else if (result.limited) limited++;
     else lastError = result.message;
   }
+  await invalidate("links");
   refresh();
   const skipped = limited ? ` · ${limited} skipped (already fetched ${REEL_FETCHES_PER_DAY} times today)` : "";
   if (!lastError) return { ok: done > 0, message: `Updated ${done} reel${done === 1 ? "" : "s"}${skipped}` };
@@ -381,6 +390,7 @@ export async function fetchAllReels(influencerId: string): Promise<{ ok: boolean
 export async function setLinkActive(id: string, isActive: boolean) {
   await requireInfluencerAccess();
   await prisma.link.update({ where: { id }, data: { isActive } });
+  await invalidate("links");
   refresh();
 }
 
@@ -414,6 +424,7 @@ export async function saveSignupCount(
     create: { influencerId, date, count, note },
     update: { count, note },
   });
+  await invalidate("links");
   refresh();
   return { ok: true, message: `Saved ${count} signup${count === 1 ? "" : "s"} for ${parsed.data.date}` };
 }
@@ -421,6 +432,7 @@ export async function saveSignupCount(
 export async function deleteSignupCount(id: string) {
   await requireInfluencerAccess();
   await prisma.signupCount.delete({ where: { id } });
+  await invalidate("links");
   refresh();
 }
 
@@ -429,6 +441,7 @@ export async function deleteSignupCount(id: string) {
 export async function setPartnerLinkActive(id: string, isActive: boolean) {
   await requireInfluencerAccess();
   await prisma.partnerLink.update({ where: { id }, data: { isActive } });
+  await invalidate("links");
   refresh();
 }
 
@@ -457,6 +470,7 @@ export async function updatePartnerLink(id: string, _prev: FormState, formData: 
   }
 
   await prisma.partnerLink.update({ where: { id }, data: parsed.data });
+  await invalidate("links");
   refresh();
   return { ok: true, message: "Link updated" };
 }

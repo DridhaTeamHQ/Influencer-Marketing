@@ -4,6 +4,7 @@ import { imageUrl } from "@/lib/social/instagram";
 import { clearSnapshots } from "@/lib/social/snapshots";
 import { decrypt, encrypt } from "@/lib/social/token-crypto";
 import { isoDay, mapLimit, missingEnv } from "@/lib/stores/shared";
+import { invalidate } from "@/lib/cache";
 
 /**
  * Our Facebook Page, read through the Graph API with a Page access token.
@@ -145,6 +146,7 @@ export async function completeSignIn(origin: string, code: string) {
     create: { platform: PLATFORM, ...data },
     update: { ...data, connectedAt: new Date() },
   });
+  await invalidate("social");
   // It may be another Page; don't show the old one's saved numbers.
   await clearSnapshots(PLATFORM);
 }
@@ -157,6 +159,7 @@ export function getConnection() {
 export async function disconnect() {
   cached = null;
   await prisma.socialConnection.deleteMany({ where: { platform: PLATFORM } });
+  await invalidate("social");
   await clearSnapshots(PLATFORM);
 }
 

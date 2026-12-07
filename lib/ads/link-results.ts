@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
 import { PLAY_UTM_REPORTS, dbDate, isoDay } from "@/lib/stores/shared";
 import { influencerStoreUrls } from "@/lib/tracking";
+import { cached, CLICKS_TTL } from "@/lib/cache";
 
 /**
  * What an ad's tracked link led to, from our own data: clicks on /r/<code> and Google Play installs
@@ -35,7 +36,7 @@ function playSource(href: string) {
  * per day. Days with an uploaded Play Console "by UTM source" CSV use it; other days Google's report.
  * Null when there's no /r/<code> link.
  */
-export async function getLinkResults(code: string, range: StoreRange): Promise<LinkResults | null> {
+async function readGetLinkResults(code: string, range: StoreRange): Promise<LinkResults | null> {
   const link = await prisma.link.findFirst({
     where: { code: { equals: code, mode: "insensitive" } },
     select: { id: true, code: true, influencer: { select: { name: true, platform: true, playStoreUrl: true, appStoreUrl: true } } },
@@ -90,3 +91,6 @@ export async function getLinkResults(code: string, range: StoreRange): Promise<L
     }),
   };
 }
+
+// Cached in Redis; see lib/cache.ts.
+export const getLinkResults = cached("link-results:getLinkResults", readGetLinkResults, { tags: ["clicks", "stores", "links"], ttl: CLICKS_TTL });

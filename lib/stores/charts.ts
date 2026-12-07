@@ -2,6 +2,7 @@ import gplay from "google-play-scraper";
 import { prisma } from "@/lib/prisma";
 import type { AppStore } from "@/lib/generated/prisma/enums";
 import { dbDate, errorMessage, indiaToday } from "@/lib/stores/shared";
+import { invalidate } from "@/lib/cache";
 
 /**
  * The chart we follow in each store: Top free in our app's own category, India (a store only ranks
@@ -103,5 +104,6 @@ export async function syncStoreChart(store: AppStore) {
     create: { key: chartKey(store), error },
     update: { error, syncedAt: new Date() },
   });
+  await invalidate("stores");
   return { store, error };
 }

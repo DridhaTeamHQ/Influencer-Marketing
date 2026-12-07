@@ -1,6 +1,7 @@
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { errorMessage } from "@/lib/stores/shared";
+import { invalidate } from "@/lib/cache";
 
 /**
  * Instagram and Facebook (both Meta) block the app for a while when it calls them too often, so
@@ -98,6 +99,7 @@ async function load<T>(platform: MetaPlatform, key: string, read: () => Promise<
     const fetchedAt = new Date();
     const fields = { data: data as Prisma.InputJsonValue, fetchedAt, error: null, failedAt: null };
     await prisma.socialSnapshot.upsert({ where, create: { platform, key, ...fields }, update: fields });
+    await invalidate("social", "ads");
     return { data, fetchedAt, error: null };
   } catch (e) {
     const error = errorMessage(e);
@@ -111,6 +113,7 @@ async function load<T>(platform: MetaPlatform, key: string, read: () => Promise<
 /** Forgets every saved copy, e.g. when another account is connected. */
 export async function clearSnapshots(platform: MetaPlatform) {
   await prisma.socialSnapshot.deleteMany({ where: { platform } });
+  await invalidate("social", "ads");
 }
 
 export type FetchAllowance = { used: number; left: number; limit: number };
@@ -135,5 +138,8 @@ export async function requestManualFetch(platform: MetaPlatform) {
       return { ok: true as const };
     },
     { isolationLevel: "Serializable" },
-  );
+  ).then(async (result) => {
+    if (result.ok) await invalidate("social", "ads");
+    return result;
+  });
 }

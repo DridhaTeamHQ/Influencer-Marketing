@@ -19,12 +19,14 @@ import {
   type PlayUtmKind,
 } from "@/lib/stores/store-import";
 import { runSync } from "@/lib/stores/sync";
+import { invalidate } from "@/lib/cache";
 
 /** Every action below belongs to the App Stores section. */
 const requireStoreAccess = () => requireSection("stores");
 
 /** Imported and typed-in numbers show on the stores page and the import page. */
-function refreshStorePages() {
+async function refreshStorePages() {
+  await invalidate("stores", "links");
   revalidatePath(routes.stores);
   revalidatePath(routes.storesImport);
 }
@@ -68,7 +70,7 @@ export async function importPlayUninstalls(_prev: ImportState, formData: FormDat
         })),
       }),
     ]);
-    refreshStorePages();
+    await refreshStorePages();
     const total = days.reduce((s, d) => s + d.count, 0);
     return {
       ok: true,
@@ -109,7 +111,7 @@ export async function importAppReferrers(_prev: ImportState, formData: FormData)
         })),
       }),
     ]);
-    refreshStorePages();
+    await refreshStorePages();
     const total = rows.reduce((s, r) => s + r.count, 0);
     return {
       ok: true,
@@ -188,7 +190,7 @@ export async function importPlayUtm(_prev: ImportState, formData: FormData): Pro
         ];
       }),
     );
-    refreshStorePages();
+    await refreshStorePages();
     return { ok: true, message: parsed.map((p) => utmSummary(p.label, p.data)).join(" ") };
   } catch (error) {
     return { ok: false, message: errorMessage(error) };
@@ -217,7 +219,7 @@ export async function importReferralCodes(_prev: ImportState, formData: FormData
       create: { date: dbDate(day), count: total, note },
       update: { count: total, downloads: null, note },
     });
-    refreshStorePages();
+    await refreshStorePages();
     return {
       ok: true,
       message: `Total usage ${total.toLocaleString("en")} saved for ${day} (${note}). It shows on App Stores once Play Store and App Store data reach ${day}.`,
@@ -254,7 +256,7 @@ export async function saveAppleDeletions(_prev: ImportState, formData: FormData)
           }),
         ]),
   ]);
-  refreshStorePages();
+  await refreshStorePages();
   if (total === null) return { ok: true, message: "Cleared the total you entered." };
   const saved = await deletionsLeftOut();
   return {

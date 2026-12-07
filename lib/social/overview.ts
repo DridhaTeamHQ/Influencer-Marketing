@@ -5,6 +5,7 @@ import { loadFacebook, loadInstagram } from "@/lib/social/meta-data";
 import * as youtube from "@/lib/social/youtube";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
+import { cached, SOCIAL_TTL } from "@/lib/cache";
 
 /**
  * All connected platforms side by side for one date range, in one shape, so the overview page can
@@ -200,9 +201,12 @@ function youtubeSummary(range: StoreRange, days: string[]) {
   });
 }
 
-export async function getSocialOverview(range: StoreRange): Promise<PlatformSummary[]> {
+async function readGetSocialOverview(range: StoreRange): Promise<PlatformSummary[]> {
   const days = rangeDays(range);
   return Promise.all([instagramSummary(range), facebookSummary(range), youtubeSummary(range, days)]);
 }
 
 export const isConnected = (s: PlatformSummary): s is ConnectedSummary => s.status === "ok";
+
+// Cached in Redis; see lib/cache.ts.
+export const getSocialOverview = cached("social:getSocialOverview", readGetSocialOverview, { tags: ["social"], ttl: SOCIAL_TTL });
