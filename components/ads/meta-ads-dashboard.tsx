@@ -11,6 +11,7 @@ import {
   UsersIcon,
   WalletIcon,
 } from "lucide-react";
+import { MetaAdsReports } from "@/components/ads/meta-ads-reports";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
@@ -250,8 +251,6 @@ export async function MetaAdsDashboard({ range, report }: { range: StoreRange; r
         </CardContent>
       </Card>
 
-      <MetaAdsReports range={range} report={report} currency={account.currency} />
-
       <Card>
         <CardHeader>
           <CardTitle>Campaigns</CardTitle>
@@ -331,6 +330,7 @@ export async function MetaAdsDashboard({ range, report }: { range: StoreRange; r
           </Table>
         </CardContent>
       </Card>
+      <MetaAdsReports range={range} report={report} currency={account.currency} />
     </div>
   );
 }
@@ -428,4 +428,3 @@ function SetupNeeded({ missing, error }: { missing?: string[]; error?: string })
     </>
   );
 }
-import { MetaAdsReports } from "@/components/ads/meta-ads-reports";
