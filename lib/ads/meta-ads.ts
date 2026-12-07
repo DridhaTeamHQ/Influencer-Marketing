@@ -50,6 +50,9 @@ export const ACCOUNT_STATUS: Record<number, string> = {
 };
 
 const syncState = cache(readMetaAdsSyncState);
+const readActionDays = cache((accountId: string, from: string, to: string) =>
+  readMetaAdsDays(accountId, "actions", { from, to }),
+);
 const within = (day: string, { from, to }: MetaAdsDates) => day >= from && day <= to;
 const includes = (coverage: MetaAdsDates, { from, to }: MetaAdsDates) => within(from, coverage) && within(to, coverage);
 const overlaps = (a: MetaAdsDates, b: MetaAdsDates) => a.from <= b.to && b.from <= a.to;
@@ -64,6 +67,46 @@ function totalsFor(rows: MetaAdsRow[], dates: MetaAdsDates, exact?: MetaAdsRow):
     totals.linkClicks += num(row.inline_link_clicks);
   }
   return totals;
+}
+
+type ReportedInstalls = { count: number | null; costPerInstall: number | null };
+const INSTALL_ACTION_TYPES = ["omni_app_install", "mobile_app_install"];
+
+function reportedNumber(value: string | undefined) {
+  const number = value?.trim() ? Number(value) : NaN;
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function appInstallsFor(rows: MetaAdsRow[], range: StoreRange) {
+  const byDay = new Map<string, ReportedInstalls>();
+  let count: number | null = null;
+  let spend = 0;
+  let completeSpend = true;
+
+  for (const row of rows) {
+    if (!row.date_start) continue;
+    const spent = reportedNumber(row.spend);
+    if (spent === null) completeSpend = false;
+    else spend += spent;
+
+    // Meta's grouped app installs can include mobile app installs. Use one metric per day.
+    for (const type of INSTALL_ACTION_TYPES) {
+      const installs = reportedNumber(row.actions?.find((action) => action.action_type === type)?.value);
+      if (installs === null) continue;
+      const costPerInstall = installs > 0
+        ? reportedNumber(row.cost_per_action_type?.find((action) => action.action_type === type)?.value)
+        : null;
+      byDay.set(row.date_start, { count: installs, costPerInstall });
+      count = (count ?? 0) + installs;
+      break;
+    }
+  }
+
+  // Per-period CPI includes spend from saved days with no reported installs.
+  const costPerInstall = range.from === range.to
+    ? byDay.get(range.from)?.costPerInstall ?? null
+    : completeSpend && count ? spend / count : null;
+  return { byDay, count, costPerInstall };
 }
 
 const breakdownKeys = {
@@ -112,24 +155,27 @@ export async function loadMetaAds(range: StoreRange) {
   const allowance = metaAdsSyncAllowance(state);
   const coverage = state.coverage.overview;
   const campaignCoverage = state.coverage.campaigns;
+  const actionCoverage = state.coverage.actions;
   const error = state.error ?? null;
   if (!coverage || !state.account) {
     const saved = await legacyReport<Overview>(accountId, range);
     return {
       data: saved?.data ?? null, fetchedAt: saved?.fetchedAt ?? null, error, allowance,
-      partial: false, campaignsPartial: false, coverage,
+      partial: false, campaignsPartial: false, coverage, appInstalls: null,
     };
   }
   if (!overlaps(coverage, range)) {
-    return { data: null, fetchedAt: new Date(coverage.savedAt), error, allowance, partial: true, campaignsPartial: false, coverage };
+    return { data: null, fetchedAt: new Date(coverage.savedAt), error, allowance, partial: true, campaignsPartial: false, coverage, appInstalls: null };
   }
 
   const previous = { from: range.prevFrom, to: range.prevTo };
   const hasPrevious = includes(coverage, previous);
   const dailyRange = { from: hasPrevious ? previous.from : range.from, to: range.to };
-  const [allRows, campaignRows] = await Promise.all([
+  const actionDays = actionCoverage && overlaps(actionCoverage, range);
+  const [allRows, campaignRows, actionRows] = await Promise.all([
     readMetaAdsDays(accountId, "overview", dailyRange),
     campaignCoverage && overlaps(campaignCoverage, range) ? readMetaAdsDays(accountId, "campaigns", range) : [],
+    actionDays ? readActionDays(accountId, range.from, range.to) : [],
   ]);
   const rows = allRows.filter((row) => row.date_start && within(row.date_start, range));
   const byDay = new Map(rows.map((row) => [row.date_start, row]));
@@ -156,6 +202,11 @@ export async function loadMetaAds(range: StoreRange) {
   return {
     data, fetchedAt: new Date(coverage.savedAt), error, allowance, coverage, partial,
     campaignsPartial,
+    appInstalls: actionDays ? {
+      ...appInstallsFor(actionRows, range),
+      partial: !includes(actionCoverage, range),
+      stale: Boolean(state.missed?.includes("actions")),
+    } : null,
   };
 }
 
@@ -223,7 +274,9 @@ export async function loadMetaAdsDetail(report: MetaAdsReportKey, range: StoreRa
     return saved && { data: saved.data, partial: false, stale: true };
   }
   const partial = !includes(coverage, range);
-  const rows = overlaps(coverage, range) ? await readMetaAdsDays(accountId, series, range) : [];
+  const rows = overlaps(coverage, range)
+    ? await (series === "actions" ? readActionDays(accountId, range.from, range.to) : readMetaAdsDays(accountId, series, range))
+    : [];
   let exact = partial ? undefined : state.exact?.[metaAdsWindowKey(range)];
   if (series === "actions" && range.from === range.to && !exact) {
     [exact] = await readMetaAdsDays(accountId, "overview", range);
