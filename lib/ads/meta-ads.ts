@@ -1,80 +1,41 @@
+import { createHash } from "node:crypto";
+import { cache } from "react";
+import { getLinkResults, type LinkResults } from "@/lib/ads/link-results";
+import { metaAdsAccountId, type ActionStat, type MetaAdsAccount, type MetaAdsDates, type MetaAdsRow, type MetaAdsSeries } from "@/lib/ads/meta-ads-api";
+import { metaAdsSyncAllowance, metaAdsWindowKey, readMetaAdsDays, readMetaAdsSyncState } from "@/lib/ads/meta-ads-sync";
 import { prisma } from "@/lib/prisma";
-import { META_ADS_PLATFORM, snapshot } from "@/lib/social/snapshots";
+import { META_ADS_PLATFORM } from "@/lib/social/snapshots";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
-import { PLAY_UTM_REPORTS, dbDate, isoDay, missingEnv } from "@/lib/stores/shared";
-import { influencerStoreUrls } from "@/lib/tracking";
 
-/**
- * Our Meta ad account, read through the Marketing API (Insights) with a System User token.
- *
- * business.facebook.com → Business settings:
- * - Users → System users → Add (role Employee). Assign assets → Ad accounts → ours, with "View performance".
- * - Same system user → Assign assets → Apps → our Meta app. Then Generate new token for that app,
- *   expiry "Never", with the permission ads_read. Paste it into META_ADS_ACCESS_TOKEN.
- * - The ad account ID is the number after "act=" in the Ads Manager URL: META_ADS_ACCOUNT_ID.
- * Reading our own ad account needs no App Review.
- *
- * Meta limits how often an app may call it, so ads are read like the Facebook Page: at most once a
- * day per date range, saved in SocialSnapshot (under META_ADS_PLATFORM), plus "Fetch now" twice a day.
- */
-
-const GRAPH = "https://graph.facebook.com/v26.0";
-const ENV = ["META_ADS_ACCOUNT_ID", "META_ADS_ACCESS_TOKEN"];
-
-export const metaAdsMissingEnv = () => missingEnv(ENV);
-const accountPath = () => `act_${process.env.META_ADS_ACCOUNT_ID!.trim().replace(/^act_/, "")}`;
-const token = () => process.env.META_ADS_ACCESS_TOKEN!.trim();
-
-/** The Graph API answers errors as `{ error: { message } }`. */
-async function parse<T>(res: Response): Promise<T> {
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || body.error) throw new Error(`Meta Ads: ${body.error?.message ?? `HTTP ${res.status}`}`);
-  return body as T;
-}
-
-function graph<T>(path: string, params: Record<string, string>) {
-  const url = new URL(`${GRAPH}/${path}`);
-  url.search = new URLSearchParams({ ...params, access_token: token() }).toString();
-  return fetch(url, { cache: "no-store" }).then((res) => parse<T>(res));
-}
-
-type InsightRow = Partial<Record<string, string>>;
-type Page = { data: InsightRow[]; paging?: { next?: string } };
-
-/** Every row of an insights list; Meta sends it in pages. */
-async function insights(params: Record<string, string>) {
-  let page = await graph<Page>(`${accountPath()}/insights`, { limit: "500", ...params });
-  const rows = [...page.data];
-  for (let pages = 1; page.paging?.next && pages < 20; pages++) {
-    page = await fetch(page.paging.next, { cache: "no-store" }).then((res) => parse<Page>(res));
-    rows.push(...page.data);
-  }
-  return rows;
-}
-
-const FIELDS = ["spend", "impressions", "reach", "inline_link_clicks"];
-const num = (v: string | undefined) => (v ? Number(v) || 0 : 0);
-const timeRange = (from: string, to: string) => JSON.stringify({ since: from, until: to });
-
-/** Spend in the account's currency; reach is people, so it can't be added up across days. */
-export type AdTotals = { spend: number; impressions: number; reach: number; linkClicks: number };
+export type AdTotals = { spend: number; impressions: number; reach: number | null; linkClicks: number };
 export type AdDay = { date: string; spend: number; impressions: number; linkClicks: number };
-export type AdCampaign = AdTotals & { id: string; name: string };
+type AdCampaign = AdTotals & { id: string; name: string };
 
-export type MetaAdsReport = {
-  account: { name: string; currency: string; timezone: string; status: number };
+type Overview = {
+  account: MetaAdsAccount;
   totals: AdTotals;
-  prev: AdTotals;
+  prev: AdTotals | null;
   daily: AdDay[];
   campaigns: AdCampaign[];
 };
 
-const toTotals = (row: InsightRow | undefined): AdTotals => ({
-  spend: num(row?.spend),
-  impressions: num(row?.impressions),
-  reach: num(row?.reach),
-  linkClicks: num(row?.inline_link_clicks),
-});
+const reportSeries = {
+  traffic: "actions",
+  conversions: "actions",
+  video: "video",
+  adsets: "adsets",
+  ads: "ads",
+  placements: "placements",
+  demographics: "demographics",
+  countries: "countries",
+  devices: "devices",
+} satisfies Record<string, MetaAdsSeries>;
+
+export type MetaAdsReportKey = keyof typeof reportSeries;
+
+export function parseMetaAdsReport(value: string | string[] | undefined): MetaAdsReportKey | undefined {
+  if (typeof value === "string" && Object.hasOwn(reportSeries, value)) return value as MetaAdsReportKey;
+}
 
 /** Meta's account_status: 1 is active; anything else is shown on the page. */
 export const ACCOUNT_STATUS: Record<number, string> = {
@@ -88,120 +49,192 @@ export const ACCOUNT_STATUS: Record<number, string> = {
   101: "Closed",
 };
 
-async function readMetaAds(range: StoreRange): Promise<MetaAdsReport> {
-  const current = { time_range: timeRange(range.from, range.to) };
-  const [account, total, prevTotal, days, campaigns] = await Promise.all([
-    graph<{ name: string; currency: string; timezone_name: string; account_status: number }>(accountPath(), {
-      fields: "name,currency,timezone_name,account_status",
-    }),
-    insights({ ...current, level: "account", fields: FIELDS.join(",") }),
-    insights({ time_range: timeRange(range.prevFrom, range.prevTo), level: "account", fields: FIELDS.join(",") }),
-    insights({ ...current, level: "account", time_increment: "1", fields: FIELDS.join(",") }),
-    insights({ ...current, level: "campaign", fields: ["campaign_id", "campaign_name", ...FIELDS].join(",") }),
-  ]);
+const syncState = cache(readMetaAdsSyncState);
+const within = (day: string, { from, to }: MetaAdsDates) => day >= from && day <= to;
+const includes = (coverage: MetaAdsDates, { from, to }: MetaAdsDates) => within(from, coverage) && within(to, coverage);
+const overlaps = (a: MetaAdsDates, b: MetaAdsDates) => a.from <= b.to && b.from <= a.to;
+const num = (value: string | undefined) => Number(value) || 0;
 
-  const byDay = new Map(days.map((d) => [d.date_start, d]));
-  return {
-    account: { name: account.name, currency: account.currency, timezone: account.timezone_name, status: account.account_status },
-    totals: toTotals(total[0]),
-    prev: toTotals(prevTotal[0]),
-    daily: rangeDays(range).map((date) => {
-      const { spend, impressions, linkClicks } = toTotals(byDay.get(date));
-      return { date, spend, impressions, linkClicks };
-    }),
-    campaigns: campaigns
-      .map((c) => ({ id: c.campaign_id ?? "", name: c.campaign_name ?? "(no name)", ...toTotals(c) }))
-      .sort((a, b) => b.spend - a.spend),
-  };
-}
-
-/** Today's saved copy for this range, read from Meta first if there isn't one. */
-export const loadMetaAds = (range: StoreRange) =>
-  snapshot(META_ADS_PLATFORM, `ads:${range.from}:${range.to}`, () => readMetaAds(range));
-
-// ─── What the ads led to, from our own data ────────────────────────────────
-
-/** The tracked link used in the ads (/r/meta). */
-export const META_LINK_CODE = "meta";
-
-export type ResultDay = { date: string; clicks: number; androidClicks: number; iosClicks: number; installs: number | null };
-
-export type MetaResults = {
-  /** utm_source the link sends to Google Play, e.g. "meta_ads". */
-  playSource: string;
-  daily: ResultDay[];
-  /** The last day Google Play numbers exist for (upload or Google's report); later days have no installs yet. */
-  playThrough: string | null;
-};
-
-/** utm_source inside a Play link's `referrer=`, or as its own parameter. */
-function playSource(href: string) {
-  try {
-    const url = new URL(href);
-    const referrer = url.searchParams.get("referrer");
-    return (referrer && new URLSearchParams(referrer).get("utm_source")) || url.searchParams.get("utm_source") || "";
-  } catch {
-    return "";
+function totalsFor(rows: MetaAdsRow[], dates: MetaAdsDates, exact?: MetaAdsRow): AdTotals {
+  const reach = exact?.reach ?? (dates.from === dates.to ? rows[0]?.reach : undefined);
+  const totals = { spend: 0, impressions: 0, reach: reach == null ? null : num(reach), linkClicks: 0 };
+  for (const row of rows) {
+    totals.spend += num(row.spend);
+    totals.impressions += num(row.impressions);
+    totals.linkClicks += num(row.inline_link_clicks);
   }
+  return totals;
 }
 
-/**
- * Clicks on /r/meta (our tracking) and Google Play store listing acquisitions from its utm_source,
- * per day. Days with an uploaded Play Console "by UTM source" CSV use it; other days Google's report.
- * Null when there's no /r/meta link.
- */
-export async function getMetaResults(range: StoreRange): Promise<MetaResults | null> {
-  const link = await prisma.link.findFirst({
-    where: { code: { equals: META_LINK_CODE, mode: "insensitive" } },
-    select: { id: true, code: true, influencer: { select: { name: true, platform: true, playStoreUrl: true, appStoreUrl: true } } },
+const breakdownKeys = {
+  campaigns: ["campaign_id", "campaign_name"],
+  adsets: ["adset_id", "adset_name"],
+  ads: ["ad_id", "ad_name"],
+  placements: ["publisher_platform", "platform_position"],
+  demographics: ["age", "gender"],
+  countries: ["country"],
+  devices: ["device_platform"],
+} as const;
+
+const entityIdFields = { campaigns: "campaign_id", adsets: "adset_id", ads: "ad_id" } as const;
+
+function groupBreakdowns(rows: MetaAdsRow[], series: keyof typeof breakdownKeys) {
+  const fields = breakdownKeys[series];
+  const idField = series === "campaigns" || series === "adsets" || series === "ads" ? entityIdFields[series] : undefined;
+  const groups = new Map<string, MetaAdsRow[]>();
+  for (const row of rows) {
+    // Meta's IDs stay the same when an ad or campaign is renamed.
+    const entityId = idField && row[idField];
+    const key = entityId ?? JSON.stringify(fields.map((field) => row[field]));
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}
+
+/** Older exact-range snapshots can keep a view populated until its first daily sync. */
+async function legacyReport<T>(accountId: string, range: StoreRange, suffix = "") {
+  const token = process.env.META_ADS_ACCESS_TOKEN?.trim();
+  if (!token) return null;
+  const credentials = createHash("sha256").update(`act_${accountId}`).update(":").update(token).digest("hex");
+  const row = await prisma.socialSnapshot.findUnique({
+    where: { platform_key: { platform: META_ADS_PLATFORM, key: `ads:${credentials}:${metaAdsWindowKey(range)}${suffix}` } },
+    select: { data: true, fetchedAt: true },
   });
-  if (!link) return null;
+  return row?.data && row.fetchedAt ? { data: row.data as T, fetchedAt: row.fetchedAt } : null;
+}
 
-  const source = playSource(influencerStoreUrls(link.influencer, link.code).android);
-  const between = { gte: dbDate(range.from), lte: dbDate(range.to) };
-  const csv = { store: "GOOGLE_PLAY", report: PLAY_UTM_REPORTS.source, split: "SOURCE" } as const;
-  const listing = { store: "GOOGLE_PLAY", report: "play_store_listing", split: "SOURCE" } as const;
-  const isSource = { equals: source, mode: "insensitive" } as const;
+/** All dashboard reads use saved database rows. Only the cron and Fetch now contact Meta. */
+export async function loadMetaAds(range: StoreRange) {
+  const accountId = metaAdsAccountId();
+  const state = await syncState(accountId);
+  const allowance = metaAdsSyncAllowance(state);
+  const coverage = state.coverage.overview;
+  const campaignCoverage = state.coverage.campaigns;
+  const error = state.error ?? null;
+  if (!coverage || !state.account) {
+    const saved = await legacyReport<Overview>(accountId, range);
+    return {
+      data: saved?.data ?? null, fetchedAt: saved?.fetchedAt ?? null, error, allowance,
+      partial: false, campaignsPartial: false, coverage,
+    };
+  }
+  if (!overlaps(coverage, range)) {
+    return { data: null, fetchedAt: new Date(coverage.savedAt), error, allowance, partial: true, campaignsPartial: false, coverage };
+  }
 
-  const [clicks, csvDays, listingDays] = await Promise.all([
-    prisma.$queryRaw<{ day: Date; clicks: number; android: number; ios: number }[]>`
-      SELECT date_trunc('day', "createdAt") AS day,
-             count(*)::int AS clicks,
-             count(*) FILTER (WHERE device = 'ANDROID')::int AS android,
-             count(*) FILTER (WHERE device = 'IOS')::int AS ios
-      FROM "Click"
-      WHERE "linkId" = ${link.id} AND "isBot" = false
-        AND "createdAt" >= ${dbDate(range.from)} AND "createdAt" < ${new Date(dbDate(range.to).getTime() + 86_400_000)}
-      GROUP BY 1`,
-    prisma.storeStat.findMany({ where: { ...csv, date: between }, distinct: ["date"], select: { date: true } }),
-    prisma.storeStat.findMany({ where: { ...listing, date: between }, distinct: ["date"], select: { date: true } }),
+  const previous = { from: range.prevFrom, to: range.prevTo };
+  const hasPrevious = includes(coverage, previous);
+  const dailyRange = { from: hasPrevious ? previous.from : range.from, to: range.to };
+  const [allRows, campaignRows] = await Promise.all([
+    readMetaAdsDays(accountId, "overview", dailyRange),
+    campaignCoverage && overlaps(campaignCoverage, range) ? readMetaAdsDays(accountId, "campaigns", range) : [],
   ]);
-  const uploaded = csvDays.map((d) => d.date);
-  const [fromCsv, fromListing] = await Promise.all([
-    prisma.storeStat.groupBy({ by: ["date"], where: { ...csv, date: between, utmSource: isSource }, _sum: { downloads: true } }),
-    prisma.storeStat.groupBy({
-      by: ["date"],
-      where: { ...listing, date: { ...between, notIn: uploaded }, utmSource: isSource },
-      _sum: { downloads: true },
+  const rows = allRows.filter((row) => row.date_start && within(row.date_start, range));
+  const byDay = new Map(rows.map((row) => [row.date_start, row]));
+  const partial = !includes(coverage, range);
+  const campaignsPartial = !campaignCoverage || !includes(campaignCoverage, range) || Boolean(state.missed?.includes("campaigns"));
+  const campaignReach = campaignsPartial ? undefined : state.campaignReach?.[metaAdsWindowKey(range)];
+
+  const data: Overview = {
+    account: state.account,
+    totals: totalsFor(rows, range, partial ? undefined : state.exact?.[metaAdsWindowKey(range)]),
+    prev: hasPrevious
+      ? totalsFor(allRows.filter((row) => row.date_start && within(row.date_start, previous)), previous, state.exact?.[metaAdsWindowKey(previous)])
+      : null,
+    daily: rangeDays(range).filter((date) => within(date, coverage)).map((date) => {
+      const row = byDay.get(date);
+      return { date, spend: num(row?.spend), impressions: num(row?.impressions), linkClicks: num(row?.inline_link_clicks) };
     }),
-  ]);
-
-  const playDays = new Set([...csvDays, ...listingDays].map((d) => isoDay(d.date)));
-  const installs = new Map([...fromCsv, ...fromListing].map((r) => [isoDay(r.date), r._sum.downloads ?? 0]));
-  const clicksByDay = new Map(clicks.map((c) => [isoDay(new Date(c.day)), c]));
-
+    campaigns: [...groupBreakdowns(campaignRows, "campaigns")].map(([id, campaign]) => ({
+      id,
+      name: campaign.at(-1)?.campaign_name ?? "(no name)",
+      ...totalsFor(campaign, range, campaignReach?.[id]),
+    })).sort((a, b) => b.spend - a.spend),
+  };
   return {
-    playSource: source,
-    playThrough: [...playDays].sort().at(-1) ?? null,
-    daily: rangeDays(range).map((date) => {
-      const c = clicksByDay.get(date);
-      return {
-        date,
-        clicks: c?.clicks ?? 0,
-        androidClicks: c?.android ?? 0,
-        iosClicks: c?.ios ?? 0,
-        installs: playDays.has(date) ? (installs.get(date) ?? 0) : null,
-      };
-    }),
+    data, fetchedAt: new Date(coverage.savedAt), error, allowance, coverage, partial,
+    campaignsPartial,
   };
 }
+
+function sumActions(rows: MetaAdsRow[], field: keyof Pick<
+  MetaAdsRow, "actions" | "action_values" | "outbound_clicks" | "video_play_actions" | "video_thruplay_watched_actions" | "video_p100_watched_actions"
+>): ActionStat[] {
+  const sums = new Map<string, number>();
+  for (const row of rows) {
+    for (const stat of row[field] ?? []) sums.set(stat.action_type, (sums.get(stat.action_type) ?? 0) + num(stat.value));
+  }
+  return [...sums].map(([action_type, value]) => ({ action_type, value: String(value) }));
+}
+
+function accountDetail(
+  series: "actions" | "video",
+  rows: MetaAdsRow[],
+  range: StoreRange,
+  exact: MetaAdsRow | undefined,
+): MetaAdsRow[] {
+  if (!rows.length) return [];
+  const singleDay = range.from === range.to;
+  if (series === "video") {
+    return [{
+      video_play_actions: sumActions(rows, "video_play_actions"),
+      video_thruplay_watched_actions: sumActions(rows, "video_thruplay_watched_actions"),
+      video_p100_watched_actions: sumActions(rows, "video_p100_watched_actions"),
+      video_avg_time_watched_actions: exact?.video_avg_time_watched_actions ?? (singleDay ? rows[0].video_avg_time_watched_actions : undefined),
+    }];
+  }
+
+  const actions = sumActions(rows, "actions");
+  const spend = rows.reduce((total, row) => total + num(row.spend), 0);
+  const reportedCosts = new Set(rows.flatMap((row) => row.cost_per_action_type?.map((stat) => stat.action_type) ?? []));
+  return [{
+    frequency: exact?.frequency,
+    outbound_clicks: sumActions(rows, "outbound_clicks"),
+    actions,
+    action_values: sumActions(rows, "action_values"),
+    cost_per_action_type: singleDay ? rows[0].cost_per_action_type : actions
+      .filter(({ action_type, value }) => num(value) > 0 && reportedCosts.has(action_type))
+      .map(({ action_type, value }) => ({ action_type, value: String(spend / num(value)) })),
+  }];
+}
+
+function rollUpBreakdown(rows: MetaAdsRow[], series: Exclude<MetaAdsSeries, "overview" | "actions" | "video">, range: StoreRange) {
+  return [...groupBreakdowns(rows, series).values()].map((group) => {
+    const { spend, impressions, reach, linkClicks } = totalsFor(group, range);
+    return {
+      ...group.at(-1),
+      spend: String(spend),
+      impressions: String(impressions),
+      reach: reach == null ? undefined : String(reach),
+      inline_link_clicks: String(linkClicks),
+    };
+  });
+}
+
+export async function loadMetaAdsDetail(report: MetaAdsReportKey, range: StoreRange) {
+  const accountId = metaAdsAccountId();
+  const state = await syncState(accountId);
+  const series = reportSeries[report];
+  const coverage = state.coverage[series];
+  if (!coverage) {
+    const saved = await legacyReport<MetaAdsRow[]>(accountId, range, `:detail:${report}`);
+    return saved && { data: saved.data, partial: false, stale: true };
+  }
+  const partial = !includes(coverage, range);
+  const rows = overlaps(coverage, range) ? await readMetaAdsDays(accountId, series, range) : [];
+  let exact = partial ? undefined : state.exact?.[metaAdsWindowKey(range)];
+  if (series === "actions" && range.from === range.to && !exact) {
+    [exact] = await readMetaAdsDays(accountId, "overview", range);
+  }
+  const data = series === "actions" || series === "video"
+    ? accountDetail(series, rows, range, exact)
+    : rollUpBreakdown(rows, series, range);
+  return { data, partial, stale: Boolean(state.missed?.includes(series)) };
+}
+
+/** Clicks on /r/meta and Google Play installs from the link's utm_source. */
+export const META_LINK_CODE = "meta";
+export type MetaResults = LinkResults;
+export const getMetaResults = (range: StoreRange) => getLinkResults(META_LINK_CODE, range);

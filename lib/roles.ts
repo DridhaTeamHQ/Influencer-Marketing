@@ -13,7 +13,7 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   DEVELOPER: "Every section, and can manage all logins.",
   ADMIN: "Every section, and can manage all logins.",
-  CREATOR: "Dashboard, Influencers and Social. No App Stores, Meta Ads or Import.",
+  CREATOR: "Dashboard, Influencers and Social. No App Stores, Ads or Import.",
 };
 
 export type Section = "dashboard" | "influencers" | "stores" | "social" | "ads" | "import" | "users";
@@ -24,7 +24,7 @@ export const SECTIONS: { key: Section; href: string; label: string }[] = [
   { key: "influencers", href: routes.influencers, label: "Influencers" },
   { key: "stores", href: routes.stores, label: "App Stores" },
   { key: "social", href: routes.social, label: "Social" },
-  { key: "ads", href: routes.metaAds, label: "Meta Ads" },
+  { key: "ads", href: routes.ads, label: "Ads" },
   { key: "import", href: routes.storesImport, label: "Import" },
   { key: "users", href: routes.users, label: "Users" },
 ];

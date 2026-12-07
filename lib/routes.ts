@@ -15,8 +15,8 @@ export const routes = {
   instagram: `${ADMIN_BASE}/social/instagram`,
   facebook: `${ADMIN_BASE}/social/facebook`,
   youtube: `${ADMIN_BASE}/social/youtube`,
-  /** Spend and results of our Meta (Facebook / Instagram) ads. */
-  metaAds: `${ADMIN_BASE}/meta-ads`,
+  /** Meta and Google ad performance, selected with `?platform=`. */
+  ads: `${ADMIN_BASE}/ads`,
   /** Dashboard logins and their roles. */
   users: `${ADMIN_BASE}/users`,
   login: `${ADMIN_BASE}/login`,

@@ -28,7 +28,7 @@ const fetchFor = (platform: Platform) => (platform === "metaAds" ? fetchMetaAdsN
  * copy. Warns first, since Meta blocks the app when it's called too often, and only a few presses
  * are allowed per day.
  */
-export function FetchNowButton({ platform, left, limit }: { platform: Platform; left: number; limit: number }) {
+export function FetchNowButton({ platform, left, limit, blocked }: { platform: Platform; left: number; limit: number; blocked?: string }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const label = LABELS[platform];
@@ -37,8 +37,13 @@ export function FetchNowButton({ platform, left, limit }: { platform: Platform; 
     startTransition(async () => {
       const result = await fetchFor(platform).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : "Try again." }));
       setOpen(false);
-      if (result.ok) toast.add({ title: `Fetched the latest from ${label}`, type: "success" });
-      else toast.add({ title: "Couldn't fetch now", description: result.error, type: "error" });
+      if (result.ok && "warning" in result && typeof result.warning === "string") {
+        toast.add({ title: "Meta Ads partially refreshed", description: result.warning, type: "warning" });
+      } else if (result.ok) {
+        toast.add({ title: `Fetched the latest from ${label}`, type: "success" });
+      } else {
+        toast.add({ title: "Couldn't fetch now", description: result.error, type: "error" });
+      }
     });
   }
 
@@ -46,7 +51,7 @@ export function FetchNowButton({ platform, left, limit }: { platform: Platform; 
     <Dialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
       <DialogTrigger
         render={
-          <Button variant="outline" disabled={left === 0 || pending} title={left === 0 ? "No fetches left today" : undefined} />
+          <Button variant="outline" disabled={Boolean(blocked) || left === 0 || pending} title={blocked ?? (left === 0 ? "No fetches left today" : undefined)} />
         }
       >
         <RefreshCwIcon className={cn(pending && "animate-spin")} />
@@ -62,15 +67,18 @@ export function FetchNowButton({ platform, left, limit }: { platform: Platform; 
             Fetch from {label} now?
           </DialogTitle>
           <DialogDescription>
-            Meta (Instagram, Facebook and Ads) blocks our app for hours when it&apos;s called too often, so the numbers are
-            fetched once a day on their own. Fetch now only if you need numbers newer than that.
+            {platform === "metaAds"
+              ? "Refresh all Meta Ads reports together."
+              : "The numbers update once a day. Fetch now if you need newer numbers."}
           </DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
           {left === 1
             ? `This is the last fetch allowed today (of ${limit}).`
             : `You can fetch ${left} more time${left === 1 ? "" : "s"} today (of ${limit}).`}{" "}
-          It can take up to a minute. Other date ranges are fetched again when you open them.
+          {platform === "metaAds"
+            ? "The dashboard will continue showing saved data while the sync runs."
+            : "It can take up to a minute. Other date ranges are fetched again when you open them."}
         </p>
         <DialogFooter>
           <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>Cancel</DialogClose>

@@ -15,10 +15,17 @@ import { errorMessage } from "@/lib/stores/shared";
 export type MetaPlatform = "INSTAGRAM" | "FACEBOOK" | typeof META_ADS_PLATFORM;
 
 /**
- * Meta Ads (lib/ads/meta-ads.ts) keeps its saved copies and "Fetch now" presses under this value, so
- * they're counted apart from the Facebook Page's. The platform column has no "ads" value of its own.
+ * Meta Ads stores account-scoped daily rows and sync status under this value.
+ * The platform column has no "ads" value of its own.
  */
 export const META_ADS_PLATFORM = "OTHER";
+
+/**
+ * Google Ads (lib/ads/google-ads.ts) saves its copies under the same value, with keys starting
+ * "google-ads:". It has no "Fetch now" of its own: Google allows plenty of calls, so its copies are
+ * simply re-read after an hour (see `maxAgeMs`).
+ */
+export const GOOGLE_ADS_PLATFORM = "OTHER";
 
 /** "Fetch now" presses allowed per platform per day. */
 export const MANUAL_FETCHES_PER_DAY = 2;
@@ -48,22 +55,32 @@ const inFlight = new Map<string, Promise<Snapshot<unknown>>>();
  * the last "Fetch now"). When Meta fails, falls back to the older copy with `error` set, and
  * doesn't ask again for an hour; with no copy at all, throws.
  */
-export function snapshot<T>(platform: MetaPlatform, key: string, read: () => Promise<T>): Promise<Snapshot<T>> {
+export function snapshot<T>(
+  platform: MetaPlatform,
+  key: string,
+  read: () => Promise<T>,
+  options: SnapshotOptions = {},
+): Promise<Snapshot<T>> {
   const id = `${platform}:${key}`;
   let pending = inFlight.get(id) as Promise<Snapshot<T>> | undefined;
   if (!pending) {
-    pending = load(platform, key, read).finally(() => inFlight.delete(id));
+    pending = load(platform, key, read, options).finally(() => inFlight.delete(id));
     inFlight.set(id, pending);
   }
   return pending;
 }
 
-async function load<T>(platform: MetaPlatform, key: string, read: () => Promise<T>): Promise<Snapshot<T>> {
+export type SnapshotOptions = {
+  /** Also re-read once the saved copy is this old, instead of only once a day. */
+  maxAgeMs?: number;
+};
+
+async function load<T>(platform: MetaPlatform, key: string, read: () => Promise<T>, { maxAgeMs }: SnapshotOptions): Promise<Snapshot<T>> {
   const [row, lastManual] = await Promise.all([
     prisma.socialSnapshot.findUnique({ where: { platform_key: { platform, key } } }),
     prisma.socialFetch.findFirst({ where: { platform }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
   ]);
-  const freshFrom = latest(startOfToday(), lastManual?.createdAt);
+  const freshFrom = latest(startOfToday(), lastManual?.createdAt, maxAgeMs ? new Date(Date.now() - maxAgeMs) : null);
   const saved = row?.data != null && row.fetchedAt ? { data: row.data as T, fetchedAt: row.fetchedAt } : null;
 
   if (saved && saved.fetchedAt >= freshFrom) return { ...saved, error: null };

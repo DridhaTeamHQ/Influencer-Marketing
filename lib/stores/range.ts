@@ -1,4 +1,4 @@
-import { daysAgo, isoDay } from "@/lib/stores/shared";
+import { isoDay } from "@/lib/stores/shared";
 
 /** Quick ranges on the store and social pages. Reports lag a day, so they all end yesterday. */
 export const STORE_RANGES = {
@@ -30,10 +30,10 @@ export type StoreRange = {
 const MAX_CUSTOM_DAYS = 366;
 const DAY = 86_400_000;
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
-const shift = (day: string, by: number) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) + by * DAY));
+export const shiftStoreDay = (day: string, by: number) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) + by * DAY));
 
 /** `?range=30d`, or `?from=2026-09-01&to=2026-09-30` for a custom range. Defaults to the last 30 days. */
-export function parseStoreRange(params: Record<string, string | string[] | undefined>): StoreRange {
+export function parseStoreRange(params: Record<string, string | string[] | undefined>, today?: string): StoreRange {
   let key: StoreRange["key"] = "30d";
   let from: string;
   let to: string;
@@ -41,19 +41,20 @@ export function parseStoreRange(params: Record<string, string | string[] | undef
   if (isDay(params.from) && isDay(params.to)) {
     key = "custom";
     [from, to] = params.from <= params.to ? [params.from, params.to] : [params.to, params.from];
-    if (Date.parse(to) - Date.parse(from) >= MAX_CUSTOM_DAYS * DAY) from = shift(to, -(MAX_CUSTOM_DAYS - 1));
+    if (Date.parse(to) - Date.parse(from) >= MAX_CUSTOM_DAYS * DAY) from = shiftStoreDay(to, -(MAX_CUSTOM_DAYS - 1));
   } else {
     if (typeof params.range === "string" && params.range in STORE_RANGES) key = params.range as StoreRangeKey;
-    to = daysAgo(1);
+    const current = today ?? isoDay(new Date());
+    to = shiftStoreDay(current, -1);
     const quickDays = STORE_RANGES[key as StoreRangeKey].days;
-    from = quickDays === null ? ALL_TIME_FROM : daysAgo(quickDays);
+    from = quickDays === null ? ALL_TIME_FROM : shiftStoreDay(current, -quickDays);
   }
 
   const days = Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;
-  return { key, from, to, days, prevFrom: shift(from, -days), prevTo: shift(from, -1) };
+  return { key, from, to, days, prevFrom: shiftStoreDay(from, -days), prevTo: shiftStoreDay(from, -1) };
 }
 
 /** Every date in the range, oldest first. */
 export function rangeDays(range: Pick<StoreRange, "from" | "days">) {
-  return Array.from({ length: range.days }, (_, i) => shift(range.from, i));
+  return Array.from({ length: range.days }, (_, i) => shiftStoreDay(range.from, i));
 }

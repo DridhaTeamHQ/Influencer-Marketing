@@ -1,0 +1,238 @@
+import { getLinkResults } from "@/lib/ads/link-results";
+import { GOOGLE_ADS_PLATFORM, snapshot } from "@/lib/social/snapshots";
+import { rangeDays, type StoreRange } from "@/lib/stores/range";
+import { missingEnv } from "@/lib/stores/shared";
+
+/**
+ * Our Google Ads account, read through the Google Ads API (REST, GAQL queries), read-only.
+ *
+ * Since Sept 9, 2026 there are no developer tokens: API access belongs to the Google Cloud project
+ * that owns the OAuth client. We use the same OAuth client as the YouTube page
+ * (GOOGLE_OAUTH_CLIENT_ID / _SECRET), so in that Cloud project:
+ * - APIs & Services → enable "Google Ads API". That gives Test access (test accounts only).
+ * - console.cloud.google.com/google/ads-apis/overview → Upgrade access level → Apply for Explorer.
+ *   Explorer reads real accounts, 2,880 operations a day; one read of this page is about 7.
+ * - A refresh token for a Google login that can see the ad account, with the scope
+ *   https://www.googleapis.com/auth/adwords (made once in the OAuth Playground): GOOGLE_ADS_REFRESH_TOKEN.
+ * - GOOGLE_ADS_CUSTOMER_ID: the ad account's ID (123-456-7890, top right in Google Ads).
+ *   GOOGLE_ADS_LOGIN_CUSTOMER_ID: the manager account's ID, only when the login reaches the ad
+ *   account through a manager account.
+ *
+ * Saved in SocialSnapshot like Meta Ads, but re-read every hour, since Google allows plenty of calls.
+ */
+
+const API = "https://googleads.googleapis.com/v26";
+const SCOPE = "https://www.googleapis.com/auth/adwords";
+const ENV = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN", "GOOGLE_ADS_CUSTOMER_ID"];
+/** Re-read Google this often; Google itself updates the numbers every few hours. */
+const MAX_AGE = 60 * 60_000;
+
+export const googleAdsMissingEnv = () => missingEnv(ENV);
+export const GOOGLE_ADS_SCOPE = SCOPE;
+
+const env = (name: string) => process.env[name]?.trim() ?? "";
+const digits = (id: string) => id.replace(/\D/g, "");
+
+/** A short-lived access token from the saved refresh token. */
+async function accessToken() {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      client_id: env("GOOGLE_OAUTH_CLIENT_ID"),
+      client_secret: env("GOOGLE_OAUTH_CLIENT_SECRET"),
+      refresh_token: env("GOOGLE_ADS_REFRESH_TOKEN"),
+      grant_type: "refresh_token",
+    }),
+    cache: "no-store",
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.access_token) {
+    const reason = body.error_description ?? body.error ?? `HTTP ${res.status}`;
+    const hint =
+      body.error === "invalid_grant"
+        ? " Make a new GOOGLE_ADS_REFRESH_TOKEN (tokens stop working after 7 days while the OAuth consent screen is in “Testing”)."
+        : "";
+    throw new Error(`Google sign-in: ${reason}.${hint}`);
+  }
+  return body.access_token as string;
+}
+
+type ApiError = {
+  error?: {
+    message?: string;
+    details?: { errors?: { message?: string; errorCode?: Record<string, string> }[] }[];
+  };
+};
+
+/** Google Ads explains a failure in error.details[].errors[]; the outer message is often just "invalid argument". */
+function errorText(body: ApiError, status: number) {
+  const first = body.error?.details?.flatMap((d) => d.errors ?? [])[0];
+  const code = first?.errorCode ? Object.values(first.errorCode)[0] : undefined;
+  const hint =
+    code === "CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION"
+      ? " Apply for Explorer access for the Cloud project (Google Ads API overview → Upgrade access level)."
+      : "";
+  return `${first?.message ?? body.error?.message ?? `HTTP ${status}`}${code ? ` (${code})` : ""}${hint}`;
+}
+
+type Row = {
+  customer?: { descriptiveName?: string; currencyCode?: string; timeZone?: string; status?: string };
+  campaign?: { id?: string; name?: string; status?: string; advertisingChannelType?: string };
+  segments?: { date?: string; conversionActionName?: string; conversionActionCategory?: string };
+  metrics?: Partial<Record<"costMicros" | "impressions" | "clicks" | "conversions" | "conversionsValue" | "allConversions", string | number>>;
+};
+
+/** Every row of a GAQL query; Google sends up to 10,000 rows a page. */
+async function search(token: string, query: string) {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const login = digits(env("GOOGLE_ADS_LOGIN_CUSTOMER_ID"));
+  if (login) headers["login-customer-id"] = login;
+  const url = `${API}/customers/${digits(env("GOOGLE_ADS_CUSTOMER_ID"))}/googleAds:search`;
+
+  const rows: Row[] = [];
+  let pageToken: string | undefined;
+  for (let pages = 0; pages < 20; pages++) {
+    const res = await fetch(url, { method: "POST", headers, body: JSON.stringify({ query, pageToken }), cache: "no-store" });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`Google Ads: ${errorText(body, res.status)}`);
+    rows.push(...((body.results as Row[] | undefined) ?? []));
+    pageToken = body.nextPageToken;
+    if (!pageToken) break;
+  }
+  return rows;
+}
+
+/** int64 metrics come as strings, doubles as numbers. */
+const num = (v: string | number | undefined) => (v === undefined ? 0 : Number(v) || 0);
+
+const METRICS = "metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value";
+const during = (from: string, to: string) => `segments.date BETWEEN '${from}' AND '${to}'`;
+
+/** Cost in the account's currency (Google sends millionths). */
+export type GoogleTotals = { cost: number; impressions: number; clicks: number; conversions: number; conversionsValue: number };
+export type GoogleDay = GoogleTotals & { date: string };
+export type GoogleCampaign = GoogleTotals & { id: string; name: string; status: string; channel: string };
+export type GoogleConversionAction = { name: string; category: string; conversions: number; allConversions: number };
+
+export type GoogleAdsReport = {
+  account: { name: string; currency: string; timezone: string; status: string };
+  totals: GoogleTotals;
+  prev: GoogleTotals;
+  daily: GoogleDay[];
+  campaigns: GoogleCampaign[];
+  /** Conversions per conversion action (installs, sign-ups...), most first. */
+  actions: GoogleConversionAction[];
+};
+
+const ZERO: GoogleTotals = { cost: 0, impressions: 0, clicks: 0, conversions: 0, conversionsValue: 0 };
+
+const toTotals = (m: Row["metrics"]): GoogleTotals => ({
+  cost: num(m?.costMicros) / 1_000_000,
+  impressions: num(m?.impressions),
+  clicks: num(m?.clicks),
+  conversions: num(m?.conversions),
+  conversionsValue: num(m?.conversionsValue),
+});
+
+/** Adds rows up; a query without segments.date already returns one row, but a few accounts split it. */
+const sum = (rows: Row[]) =>
+  rows.map((r) => toTotals(r.metrics)).reduce((a, b) => {
+    const out = { ...a };
+    for (const k of Object.keys(out) as (keyof GoogleTotals)[]) out[k] += b[k];
+    return out;
+  }, ZERO);
+
+/** Google's customer.status. Anything but ENABLED is shown on the page. */
+export const CUSTOMER_STATUS: Record<string, string> = {
+  ENABLED: "Active",
+  CANCELED: "Canceled",
+  SUSPENDED: "Suspended",
+  CLOSED: "Closed",
+};
+
+/** advertising_channel_type in plain words. App campaigns are MULTI_CHANNEL. */
+export const CHANNEL_LABELS: Record<string, string> = {
+  SEARCH: "Search",
+  DISPLAY: "Display",
+  SHOPPING: "Shopping",
+  VIDEO: "Video (YouTube)",
+  MULTI_CHANNEL: "App",
+  PERFORMANCE_MAX: "Performance Max",
+  DEMAND_GEN: "Demand Gen",
+  SMART: "Smart",
+  LOCAL: "Local",
+  LOCAL_SERVICES: "Local services",
+  HOTEL: "Hotel",
+  TRAVEL: "Travel",
+};
+
+/** conversion_action_category for app installs. */
+export const INSTALL_CATEGORY = "DOWNLOAD";
+
+async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
+  const token = await accessToken();
+  const now = during(range.from, range.to);
+  const [customer, total, prevTotal, days, campaigns, actions] = await Promise.all([
+    search(token, "SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, customer.status FROM customer"),
+    search(token, `SELECT ${METRICS} FROM customer WHERE ${now}`),
+    search(token, `SELECT ${METRICS} FROM customer WHERE ${during(range.prevFrom, range.prevTo)}`),
+    search(token, `SELECT segments.date, ${METRICS} FROM customer WHERE ${now}`),
+    search(
+      token,
+      `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, ${METRICS} FROM campaign WHERE ${now}`,
+    ),
+    search(
+      token,
+      `SELECT segments.conversion_action_name, segments.conversion_action_category, metrics.conversions, metrics.all_conversions FROM customer WHERE ${now}`,
+    ),
+  ]);
+
+  const c = customer[0]?.customer ?? {};
+  const byDay = new Map<string, Row[]>();
+  for (const row of days) {
+    const date = row.segments?.date;
+    if (date) byDay.set(date, [...(byDay.get(date) ?? []), row]);
+  }
+
+  return {
+    account: {
+      name: c.descriptiveName || "Google Ads account",
+      currency: c.currencyCode || "INR",
+      timezone: c.timeZone || "",
+      status: c.status || "ENABLED",
+    },
+    totals: sum(total),
+    prev: sum(prevTotal),
+    daily: rangeDays(range).map((date) => ({ date, ...sum(byDay.get(date) ?? []) })),
+    campaigns: campaigns
+      .map((r) => ({
+        id: r.campaign?.id ?? "",
+        name: r.campaign?.name || "(no name)",
+        status: r.campaign?.status ?? "",
+        channel: r.campaign?.advertisingChannelType ?? "",
+        ...toTotals(r.metrics),
+      }))
+      .sort((a, b) => b.cost - a.cost || b.impressions - a.impressions),
+    actions: actions
+      .map((r) => ({
+        name: r.segments?.conversionActionName || "(unnamed action)",
+        category: r.segments?.conversionActionCategory ?? "",
+        conversions: num(r.metrics?.conversions),
+        allConversions: num(r.metrics?.allConversions),
+      }))
+      .filter((a) => a.conversions || a.allConversions)
+      .sort((a, b) => b.conversions - a.conversions || b.allConversions - a.allConversions),
+  };
+}
+
+/** The saved copy for this range, read from Google first when it's over an hour old. */
+export const loadGoogleAds = (range: StoreRange) =>
+  snapshot(GOOGLE_ADS_PLATFORM, `google-ads:${range.from}:${range.to}`, () => readGoogleAds(range), { maxAgeMs: MAX_AGE });
+
+/**
+ * The tracked link for Google ads that open a web link (Search, Display, Video): /r/google.
+ * App campaigns send people straight to Google Play, so their installs only show in Google's own conversions.
+ */
+export const GOOGLE_LINK_CODE = "google";
+
+export const getGoogleResults = (range: StoreRange) => getLinkResults(GOOGLE_LINK_CODE, range);

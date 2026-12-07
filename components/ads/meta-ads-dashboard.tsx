@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { MetaAdsConsoleError } from "@/components/ads/meta-ads-console-error";
 import {
   DownloadIcon,
   EyeIcon,
@@ -10,11 +11,10 @@ import {
   UsersIcon,
   WalletIcon,
 } from "lucide-react";
-import { MetaAdsChart } from "@/components/ads/meta-ads-chart";
+import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { FetchNowButton } from "@/components/social/fetch-now-button";
-import { StaleNotice } from "@/components/social/stale-notice";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,15 +25,15 @@ import {
   META_LINK_CODE,
   getMetaResults,
   loadMetaAds,
-  metaAdsMissingEnv,
   type AdTotals,
+  type MetaAdsReportKey,
   type MetaResults,
 } from "@/lib/ads/meta-ads";
+import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
 import { percentChange } from "@/lib/analytics";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
-import { META_ADS_PLATFORM, fetchAllowance } from "@/lib/social/snapshots";
-import { parseStoreRange } from "@/lib/stores/range";
+import type { StoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Meta Ads";
@@ -43,7 +43,7 @@ const shortDate = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 /** a ÷ b, or null when b is 0. */
-const ratio = (a: number, b: number) => (b ? a / b : null);
+const ratio = (a: number | null | undefined, b: number | null | undefined) => (a != null && b ? a / b : null);
 const pct = (r: number | null) => (r === null ? "—" : `${(r * 100).toFixed(2)}%`);
 const change = (now: number | null, before: number | null) => (now !== null && before ? percentChange(now, before) : undefined);
 
@@ -66,16 +66,11 @@ export function MetaAdsDashboardSkeleton() {
   );
 }
 
-export async function MetaAdsDashboard({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
+export async function MetaAdsDashboard({ range, report }: { range: StoreRange; report?: MetaAdsReportKey }) {
   await connection();
   const missing = metaAdsMissingEnv();
   if (missing.length) return <SetupNeeded missing={missing} />;
 
-  const range = parseStoreRange(await searchParams);
   let loaded: Awaited<ReturnType<typeof loadMetaAds>>;
   let results: MetaResults | null;
   try {
@@ -83,13 +78,37 @@ export async function MetaAdsDashboard({
   } catch (e) {
     return <SetupNeeded error={errorMessage(e)} />;
   }
-  const allowance = await fetchAllowance(META_ADS_PLATFORM);
-  const { account, totals, prev, daily, campaigns } = loaded.data;
+  const { allowance } = loaded;
+  const rangeParams: Record<string, string> = report ? { platform: "meta", report } : { platform: "meta" };
+  if (!loaded.data || !loaded.fetchedAt) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title={TITLE} description={DESCRIPTION}>
+          <FetchNowButton platform="metaAds" {...allowance} />
+        </PageHeader>
+        <StoreRangeFilter range={range} basePath={routes.ads} params={rangeParams} />
+        <Card>
+          <CardHeader>
+            <CardTitle>{loaded.coverage ? "No saved Meta Ads data for these dates" : "Meta Ads is waiting for its first sync"}</CardTitle>
+            <CardDescription>
+              {loaded.error ?? allowance.blocked ?? (loaded.coverage
+                ? `Choose dates between ${shortDate(loaded.coverage.from)} and ${shortDate(loaded.coverage.to)}.`
+                : "Fetch now loads all reports and saves them for future visits. Production also syncs daily.")}
+            </CardDescription>
+          </CardHeader>
+        </Card>
+        {loaded.error && <MetaAdsConsoleError message={consoleMessage(loaded.error)} />}
+      </div>
+    );
+  }
+  const { account, totals, daily, campaigns } = loaded.data;
+  const prev = loaded.partial ? null : loaded.data.prev;
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency, maximumFractionDigits: 2 });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
 
   // Our side, per day, next to Meta's spend.
-  const days = daily.map((d, i) => ({ ...d, ...(results?.daily[i] ?? { clicks: 0, androidClicks: 0, iosClicks: 0, installs: null }) }));
+  const trackingByDate = new Map(results?.daily.map((day) => [day.date, day]));
+  const days = daily.map((d) => ({ ...d, ...(trackingByDate.get(d.date) ?? { clicks: 0, androidClicks: 0, iosClicks: 0, installs: null }) }));
   const ourClicks = days.reduce((s, d) => s + d.clicks, 0);
   const androidClicks = days.reduce((s, d) => s + d.androidClicks, 0);
   const iosClicks = days.reduce((s, d) => s + d.iosClicks, 0);
@@ -111,29 +130,38 @@ export async function MetaAdsDashboard({
         }
       >
         {account.status !== 1 && <Badge variant="destructive">{ACCOUNT_STATUS[account.status] ?? `Status ${account.status}`}</Badge>}
-        <FetchNowButton platform="metaAds" left={allowance.left} limit={allowance.limit} />
+        <FetchNowButton platform="metaAds" {...allowance} />
       </PageHeader>
 
-      <StaleNotice error={loaded.error} fetchedAt={loaded.fetchedAt} />
+      {(loaded.error || allowance.blocked) && (
+        <p role="status" className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+          {loaded.error ? `Showing saved Meta Ads data. ${loaded.error}` : allowance.blocked}
+        </p>
+      )}
+      {loaded.error && <MetaAdsConsoleError message={consoleMessage(loaded.error)} />}
+      {loaded.partial && loaded.coverage && (
+        <p role="status" className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+          Totals use saved dates only. Meta Ads coverage is {shortDate(loaded.coverage.from)} to {shortDate(loaded.coverage.to)}.
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold tracking-tight">
           {shortDate(range.from)} – {shortDate(range.to)}
           <span className="ml-2 text-sm font-normal text-muted-foreground">{range.days} days</span>
         </h2>
-        <StoreRangeFilter range={range} basePath={routes.metaAds} />
+        <StoreRangeFilter range={range} basePath={routes.ads} params={rangeParams} />
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-        Spend, impressions, reach and link clicks come from Meta, in the ad account’s time zone ({account.timezone}). Read
-        once a day on its own, plus Fetch now up to {allowance.limit} times a day. Clicks are counted by our /r/{META_LINK_CODE} link, and installs are Google Play store listing
+        Meta Ads reports use saved data from the daily sync or Fetch now. Meta reports dates in {account.timezone}. Clicks are counted by our /r/{META_LINK_CODE} link, and installs are Google Play store listing
         acquisitions with utm_source “{results?.playSource || "—"}” (your daily Play UTM upload, otherwise Google’s report).
       </p>
 
       <Section title="From Meta">
-        <MoneyCard icon={<WalletIcon />} accent="ios" label="Amount spent" now={totals.spend} before={prev.spend} format={fmtMoney} />
+        <MoneyCard icon={<WalletIcon />} accent="ios" label="Amount spent" now={totals.spend} before={prev?.spend ?? null} format={fmtMoney} />
         <CountCard icon={<EyeIcon />} accent="android" label="Impressions" name="impressions" totals={totals} prev={prev} hint="Times the ads were shown" />
-        <CountCard icon={<UsersIcon />} accent="others" label="Reach" name="reach" totals={totals} prev={prev} hint="People who saw the ads at least once" />
+        <CountCard icon={<UsersIcon />} accent="others" label="Reach" name="reach" totals={totals} prev={prev} hint={totals.reach == null ? "Available for synced presets and single days" : "People who saw the ads at least once"} />
         <CountCard icon={<MousePointerClickIcon />} label="Link clicks" name="linkClicks" totals={totals} prev={prev} hint="Clicks on the ad’s link, as Meta counts them" />
       </Section>
 
@@ -142,28 +170,28 @@ export async function MetaAdsDashboard({
           icon={<PercentIcon />}
           label="CTR (link)"
           value={pct(ratio(totals.linkClicks, totals.impressions))}
-          change={change(ratio(totals.linkClicks, totals.impressions), ratio(prev.linkClicks, prev.impressions))}
+          change={change(ratio(totals.linkClicks, totals.impressions), ratio(prev?.linkClicks, prev?.impressions))}
           hint="Link clicks ÷ impressions"
         />
         <StatCard
           icon={<MousePointerClickIcon />}
           label="Cost per link click"
           value={fmtMoney(ratio(totals.spend, totals.linkClicks))}
-          change={change(ratio(totals.spend, totals.linkClicks), ratio(prev.spend, prev.linkClicks))}
+          change={change(ratio(totals.spend, totals.linkClicks), ratio(prev?.spend, prev?.linkClicks))}
           hint="Spend ÷ link clicks"
         />
         <StatCard
           icon={<GaugeIcon />}
           label="CPM"
           value={fmtMoney(ratio(totals.spend * 1000, totals.impressions))}
-          change={change(ratio(totals.spend * 1000, totals.impressions), ratio(prev.spend * 1000, prev.impressions))}
+          change={change(ratio(totals.spend * 1000, totals.impressions), prev ? ratio(prev.spend * 1000, prev.impressions) : null)}
           hint="Cost per 1,000 impressions"
         />
         <StatCard
           icon={<RepeatIcon />}
           label="Frequency"
           value={ratio(totals.impressions, totals.reach)?.toFixed(2) ?? "—"}
-          hint="Times each person saw the ads, on average"
+          hint={totals.reach == null ? "Available for synced presets and single days" : "Times each person saw the ads, on average"}
         />
       </Section>
 
@@ -211,17 +239,27 @@ export async function MetaAdsDashboard({
         </CardHeader>
         <CardContent>
           {totals.spend > 0 ? (
-            <MetaAdsChart data={days.map((d) => ({ date: d.date, spend: d.spend, installs: d.installs }))} currency={account.currency} />
+            <SpendChart
+              data={days.map((d) => ({ date: d.date, spend: d.spend, result: d.installs }))}
+              currency={account.currency}
+              resultLabel="Android installs"
+            />
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">No spend in these dates</p>
           )}
         </CardContent>
       </Card>
 
+      <MetaAdsReports range={range} report={report} currency={account.currency} />
+
       <Card>
         <CardHeader>
           <CardTitle>Campaigns</CardTitle>
-          <CardDescription>Campaigns that ran in these dates, most spent first</CardDescription>
+          <CardDescription>
+            {loaded.campaignsPartial
+              ? "Campaign coverage is incomplete for these dates. Showing available saved rows."
+              : "Campaigns that ran in these dates, most spent first."}
+          </CardDescription>
         </CardHeader>
         <CardContent className="px-0">
           {campaigns.length ? (
@@ -245,7 +283,7 @@ export async function MetaAdsDashboard({
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{money.format(c.spend)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(c.reach)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{c.reach == null ? "—" : formatNumber(c.reach)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatNumber(c.linkClicks)}</TableCell>
                     <TableCell className="text-right tabular-nums">{pct(ratio(c.linkClicks, c.impressions))}</TableCell>
                     <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.spend, c.linkClicks))}</TableCell>
@@ -316,13 +354,14 @@ function CountCard({
 }: {
   name: keyof AdTotals;
   totals: AdTotals;
-  prev: AdTotals;
+  prev: AdTotals | null;
   icon: React.ReactNode;
   accent?: Accent;
   label: string;
   hint?: string;
 }) {
-  return <StatCard {...props} value={formatNumber(totals[name])} change={change(totals[name], prev[name])} />;
+  const count = totals[name];
+  return <StatCard {...props} value={count == null ? "—" : formatNumber(count)} change={change(count, prev?.[name] ?? null)} />;
 }
 
 function MoneyCard({
@@ -332,13 +371,13 @@ function MoneyCard({
   ...props
 }: {
   now: number;
-  before: number;
+  before: number | null;
   format: (n: number) => string;
   icon: React.ReactNode;
   accent?: Accent;
   label: string;
 }) {
-  return <StatCard {...props} value={format(now)} change={change(now, before)} hint={`${format(before)} the period before`} />;
+  return <StatCard {...props} value={format(now)} change={change(now, before)} hint={before == null ? undefined : `${format(before)} the period before`} />;
 }
 
 const SETUP_STEPS = [
@@ -349,9 +388,16 @@ const SETUP_STEPS = [
   "Find the ad account ID: in Ads Manager, the number after “act=” in the address bar.",
 ];
 
+function consoleMessage(error: string) {
+  const token = process.env.META_ADS_ACCESS_TOKEN?.trim();
+  const message = token ? error.replaceAll(token, "[redacted]") : error;
+  return message.replace(/https?:\/\/[^\s]+/gi, "[URL redacted]");
+}
+
 function SetupNeeded({ missing, error }: { missing?: string[]; error?: string }) {
   return (
     <>
+      {error && <MetaAdsConsoleError message={consoleMessage(error)} />}
       <PageHeader title={TITLE} description={DESCRIPTION} />
       <Card>
         <CardHeader>
@@ -382,3 +428,4 @@ function SetupNeeded({ missing, error }: { missing?: string[]; error?: string })
     </>
   );
 }
+import { MetaAdsReports } from "@/components/ads/meta-ads-reports";

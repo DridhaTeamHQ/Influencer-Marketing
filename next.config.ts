@@ -17,6 +17,8 @@ const nextConfig: NextConfig = {
   redirects: async () => [
     { source: "/dridha/play-store", destination: "/dridha/stores?store=play", permanent: false },
     { source: "/dridha/app-store", destination: "/dridha/stores?store=apple", permanent: false },
+    { source: "/dridha/meta-ads", destination: "/dridha/ads?platform=meta", permanent: false },
+    { source: "/dridha/google-ads", destination: "/dridha/ads?platform=google", permanent: false },
     // LinkedIn moved under Influencers.
     { source: "/dridha/linkedin", destination: "/dridha/influencers/linkedin", permanent: false },
     { source: "/dridha/stores/import", destination: "/dridha/import", permanent: false },

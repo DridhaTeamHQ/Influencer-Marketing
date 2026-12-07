@@ -6,15 +6,15 @@ import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartToo
 const shortDate = (value: string) =>
   new Date(`${value}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
-export type SpendDay = { date: string; spend: number; installs: number | null };
+/** `result` is what the spend brought that day (installs, conversions), null when not known yet. */
+export type SpendDay = { date: string; spend: number; result: number | null };
 
-const config = {
-  spend: { label: "Spend", color: "var(--chart-1)" },
-  installs: { label: "Android installs", color: "var(--chart-2)" },
-} satisfies ChartConfig;
-
-/** Spend per day (bars, left axis) and Android installs from the ads (line, right axis). */
-export function MetaAdsChart({ data, currency }: { data: SpendDay[]; currency: string }) {
+/** Spend per day (bars, left axis) and what it brought (line, right axis). Used by the Meta Ads and Google Ads pages. */
+export function SpendChart({ data, currency, resultLabel }: { data: SpendDay[]; currency: string; resultLabel: string }) {
+  const config = {
+    spend: { label: "Spend", color: "var(--chart-1)" },
+    result: { label: resultLabel, color: "var(--chart-2)" },
+  } satisfies ChartConfig;
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 0 });
   return (
     <ChartContainer config={config} className="aspect-auto h-72 w-full">
@@ -22,7 +22,7 @@ export function MetaAdsChart({ data, currency }: { data: SpendDay[]; currency: s
         <CartesianGrid vertical={false} />
         <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={shortDate} />
         <YAxis yAxisId="spend" tickLine={false} axisLine={false} width={56} tickFormatter={(v: number) => money.format(v)} />
-        <YAxis yAxisId="installs" orientation="right" tickLine={false} axisLine={false} width={32} allowDecimals={false} />
+        <YAxis yAxisId="result" orientation="right" tickLine={false} axisLine={false} width={32} allowDecimals={false} />
         <ChartTooltip
           cursor={{ fill: "var(--muted)" }}
           content={
@@ -41,7 +41,7 @@ export function MetaAdsChart({ data, currency }: { data: SpendDay[]; currency: s
         />
         <ChartLegend content={<ChartLegendContent />} />
         <Bar yAxisId="spend" dataKey="spend" fill="var(--color-spend)" radius={[4, 4, 0, 0]} maxBarSize={20} />
-        <Line yAxisId="installs" dataKey="installs" type="monotone" stroke="var(--color-installs)" strokeWidth={2} dot={false} connectNulls={false} />
+        <Line yAxisId="result" dataKey="result" type="monotone" stroke="var(--color-result)" strokeWidth={2} dot={false} connectNulls={false} />
       </ComposedChart>
     </ChartContainer>
   );
