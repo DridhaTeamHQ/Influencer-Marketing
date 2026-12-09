@@ -12,7 +12,7 @@ import {
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { META_ADS_PLATFORM } from "@/lib/social/snapshots";
-import { parseStoreRange, shiftStoreDay, STORE_RANGES } from "@/lib/stores/range";
+import { ADS_RANGE_KEYS, ADS_RANGE_OPTIONS, parseStoreRange, shiftStoreDay } from "@/lib/stores/range";
 import { errorMessage, isoDay, missingEnv } from "@/lib/stores/shared";
 
 const MANUAL_LIMIT = 1;
@@ -143,8 +143,9 @@ function syncDates(series: MetaAdsSeries, day: string, previous?: Coverage): Met
 
 function exactWindows(day: string) {
   const earliest = shiftStoreDay(day, -2 * HISTORY_DAYS);
-  const ranges = Object.keys(STORE_RANGES).flatMap((range) => {
-    const { from, to, prevFrom, prevTo } = parseStoreRange({ range }, day);
+  // The quick ranges the Ads page offers, so their reach and frequency are exact.
+  const ranges = ADS_RANGE_KEYS.flatMap((range) => {
+    const { from, to, prevFrom, prevTo } = parseStoreRange({ range }, day, ADS_RANGE_OPTIONS);
     return [{ from, to }, { from: prevFrom, to: prevTo }];
   }).filter(({ from, to }) => from >= earliest && from <= to);
   return [...new Map(ranges.map((range) => [metaAdsWindowKey(range), range])).values()];
@@ -182,6 +183,75 @@ function publishSync(accountId: string, runId: string, state: SyncState, updates
     await saveState(tx, key, { ...state, run: null });
     return true;
   });
+}
+
+/** Reach, frequency and campaign reach for one date window, fetched when someone picks it. */
+export type MetaAdsExactWindow = {
+  account?: MetaAdsRow;
+  campaignReach?: Record<string, Pick<MetaAdsRow, "reach">>;
+  fetchedAt: string;
+};
+
+const exactKey = (accountId: string, dates: MetaAdsDates) => `ads-exact:${accountId}:${metaAdsWindowKey(dates)}`;
+/** Windows ending this close to today can still change, so they're refetched once a day. */
+const SETTLE_DAYS = 4;
+
+/**
+ * Exact totals for windows the sync didn't pre-fetch (dates from the picker). Saved windows are
+ * read from the database; missing ones cost one Meta call per level, then are saved for next time.
+ * Failures return nothing, so the page shows "—" instead of an error.
+ */
+export async function loadMetaAdsExactWindows(accountId: string, windows: MetaAdsDates[], state: SyncState) {
+  const found = new Map<string, MetaAdsExactWindow>();
+  if (!windows.length) return found;
+  const today = isoDay(new Date());
+  const saved = await prisma.socialSnapshot.findMany({
+    where: { platform: META_ADS_PLATFORM, key: { in: windows.map((w) => exactKey(accountId, w)) } },
+    select: { key: true, data: true },
+  });
+  const byKey = new Map(saved.map((row) => [row.key, row.data as MetaAdsExactWindow]));
+  const missing: MetaAdsDates[] = [];
+  for (const window of windows) {
+    const hit = byKey.get(exactKey(accountId, window));
+    const settled = window.to < shiftStoreDay(today, -SETTLE_DAYS);
+    if (hit && (settled || hit.fetchedAt.slice(0, 10) === today)) found.set(metaAdsWindowKey(window), hit);
+    else missing.push(window);
+  }
+
+  const token = process.env.META_ADS_ACCESS_TOKEN?.trim();
+  if (!missing.length || !token || (state.retryAt ?? 0) > Date.now()) return found;
+  const client = createMetaAdsClient(accountId, token);
+  const fetched = new Map(missing.map((w) => [metaAdsWindowKey(w), { fetchedAt: new Date().toISOString() } as MetaAdsExactWindow]));
+  let accountOk = false;
+  try {
+    for (const row of await client.exact(missing, "account")) {
+      const entry = row.date_start && row.date_stop && fetched.get(`${row.date_start}:${row.date_stop}`);
+      if (entry) entry.account = row;
+    }
+    accountOk = true;
+    for (const row of await client.exact(missing, "campaign")) {
+      const entry = row.date_start && row.date_stop && fetched.get(`${row.date_start}:${row.date_stop}`);
+      if (entry && row.campaign_id && row.reach != null) (entry.campaignReach ??= {})[row.campaign_id] = { reach: row.reach };
+    }
+  } catch {
+    // Keep whatever came back (campaign reach is optional); a rate limit is recorded below so the sync backs off too.
+  }
+  if (client.retryAt) {
+    await withSyncLock(accountId, (tx, key, current) => saveState(tx, key, { ...current, retryAt: client.retryAt }));
+  }
+  for (const [windowKey, entry] of fetched) {
+    // Meta returns no row for a window without delivery; that's still a valid "0 reach" answer.
+    if (!entry.account && accountOk) entry.account = { reach: "0" };
+    if (!entry.account) continue;
+    const key = `ads-exact:${accountId}:${windowKey}`;
+    await prisma.socialSnapshot.upsert({
+      where: { platform_key: { platform: META_ADS_PLATFORM, key } },
+      create: { platform: META_ADS_PLATFORM, key, data: entry, fetchedAt: new Date() },
+      update: { data: entry, fetchedAt: new Date() },
+    });
+    found.set(windowKey, entry);
+  }
+  return found;
 }
 
 export async function syncMetaAds(trigger: "daily" | "manual"): Promise<SyncResult> {

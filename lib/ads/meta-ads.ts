@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { cache } from "react";
 import { getLinkResults, type LinkResults } from "@/lib/ads/link-results";
 import { metaAdsAccountId, type ActionStat, type MetaAdsAccount, type MetaAdsDates, type MetaAdsRow, type MetaAdsSeries } from "@/lib/ads/meta-ads-api";
-import { metaAdsSyncAllowance, metaAdsWindowKey, readMetaAdsDays, readMetaAdsSyncState } from "@/lib/ads/meta-ads-sync";
+import {
+  loadMetaAdsExactWindows,
+  metaAdsSyncAllowance,
+  metaAdsWindowKey,
+  readMetaAdsDays,
+  readMetaAdsSyncState,
+} from "@/lib/ads/meta-ads-sync";
 import { prisma } from "@/lib/prisma";
 import { META_ADS_PLATFORM } from "@/lib/social/snapshots";
 import { rangeDays, type StoreRange } from "@/lib/stores/range";
@@ -55,6 +61,24 @@ const readActionDays = cache((accountId: string, from: string, to: string) =>
   readMetaAdsDays(accountId, "actions", { from, to }),
 );
 const within = (day: string, { from, to }: MetaAdsDates) => day >= from && day <= to;
+
+type SyncState = Awaited<ReturnType<typeof readMetaAdsSyncState>>;
+
+/**
+ * Reach and frequency for each window: the sync's pre-fetched ones, else fetched from Meta now
+ * (picked dates) and saved. Single days need neither; their daily row already has reach.
+ */
+async function exactFor(accountId: string, state: SyncState, windows: MetaAdsDates[]) {
+  const needed = windows.filter((w) => w.from !== w.to && !state.exact?.[metaAdsWindowKey(w)]);
+  const picked = await loadMetaAdsExactWindows(accountId, needed, state);
+  return (window: MetaAdsDates) => {
+    const key = metaAdsWindowKey(window);
+    return {
+      account: state.exact?.[key] ?? picked.get(key)?.account,
+      campaignReach: state.campaignReach?.[key] ?? picked.get(key)?.campaignReach,
+    };
+  };
+}
 const includes = (coverage: MetaAdsDates, { from, to }: MetaAdsDates) => within(from, coverage) && within(to, coverage);
 const overlaps = (a: MetaAdsDates, b: MetaAdsDates) => a.from <= b.to && b.from <= a.to;
 const num = (value: string | undefined) => Number(value) || 0;
@@ -109,7 +133,7 @@ async function legacyReport<T>(accountId: string, range: StoreRange, suffix = ""
   return row?.data && row.fetchedAt ? { data: row.data as T, fetchedAt: row.fetchedAt } : null;
 }
 
-/** All dashboard reads use saved database rows. Only the cron and Fetch now contact Meta. */
+/** Dashboard reads use saved rows. Meta is only called by the sync, and once per new picked window for reach. */
 async function readLoadMetaAds(range: StoreRange) {
   const accountId = metaAdsAccountId();
   const state = await syncState(accountId);
@@ -139,13 +163,14 @@ async function readLoadMetaAds(range: StoreRange) {
   const byDay = new Map(rows.map((row) => [row.date_start, row]));
   const partial = !includes(coverage, range);
   const campaignsPartial = !campaignCoverage || !includes(campaignCoverage, range) || Boolean(state.missed?.includes("campaigns"));
-  const campaignReach = campaignsPartial ? undefined : state.campaignReach?.[metaAdsWindowKey(range)];
+  const exact = await exactFor(accountId, state, [...(partial ? [] : [range]), ...(hasPrevious ? [previous] : [])]);
+  const campaignReach = campaignsPartial ? undefined : exact(range).campaignReach;
 
   const data: Overview = {
     account: state.account,
-    totals: totalsFor(rows, range, partial ? undefined : state.exact?.[metaAdsWindowKey(range)]),
+    totals: totalsFor(rows, range, partial ? undefined : exact(range).account),
     prev: hasPrevious
-      ? totalsFor(allRows.filter((row) => row.date_start && within(row.date_start, previous)), previous, state.exact?.[metaAdsWindowKey(previous)])
+      ? totalsFor(allRows.filter((row) => row.date_start && within(row.date_start, previous)), previous, exact(previous).account)
       : null,
     daily: rangeDays(range).filter((date) => within(date, coverage)).map((date) => {
       const row = byDay.get(date);
@@ -230,7 +255,7 @@ async function readLoadMetaAdsDetail(report: MetaAdsReportKey, range: StoreRange
   const rows = overlaps(coverage, range)
     ? await (series === "actions" ? readActionDays(accountId, range.from, range.to) : readMetaAdsDays(accountId, series, range))
     : [];
-  let exact = partial ? undefined : state.exact?.[metaAdsWindowKey(range)];
+  let exact = partial ? undefined : (await exactFor(accountId, state, [range]))(range).account;
   if (series === "actions" && range.from === range.to && !exact) {
     [exact] = await readMetaAdsDays(accountId, "overview", range);
   }

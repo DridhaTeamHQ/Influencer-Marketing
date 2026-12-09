@@ -8,7 +8,7 @@ import { ButtonGroup } from "@/components/ui/button-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parseMetaAdsReport } from "@/lib/ads/meta-ads";
 import { routes } from "@/lib/routes";
-import { parseStoreRange } from "@/lib/stores/range";
+import { ADS_RANGE_OPTIONS, parseStoreRange } from "@/lib/stores/range";
 
 export const maxDuration = 180;
 
@@ -30,7 +30,7 @@ async function AdsView({ searchParams }: Pick<PageProps<"/dridha/ads">, "searchP
   await connection();
   const params = await searchParams;
   const platform = params.platform === "google" ? "google" : "meta";
-  const range = parseStoreRange(params);
+  const range = parseStoreRange(params, undefined, ADS_RANGE_OPTIONS);
 
   return (
     <>

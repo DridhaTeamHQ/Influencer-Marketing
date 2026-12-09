@@ -33,7 +33,7 @@ import {
 import { percentChange } from "@/lib/analytics";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
-import type { StoreRange } from "@/lib/stores/range";
+import { ADS_RANGE_KEYS, type StoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Google Ads";
@@ -122,7 +122,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
           {shortDate(range.from)} – {shortDate(range.to)}
           <span className="ml-2 text-sm font-normal text-muted-foreground">{range.days} days</span>
         </h2>
-        <StoreRangeFilter range={range} basePath={routes.ads} params={{ platform: "google" }} />
+        <StoreRangeFilter range={range} basePath={routes.ads} params={{ platform: "google" }} keys={ADS_RANGE_KEYS} />
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
