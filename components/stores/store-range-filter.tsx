@@ -14,12 +14,15 @@ export function StoreRangeFilter({
   basePath,
   params = {},
   keys = STORE_PAGE_RANGE_KEYS,
+  labels = {},
 }: {
   range: StoreRange;
   basePath: string;
   params?: Record<string, string>;
   /** Quick ranges to offer; defaults to all of them. */
   keys?: readonly StoreRangeKey[];
+  /** Page-specific names (and hover text) for quick ranges. */
+  labels?: Partial<Record<StoreRangeKey, { label: string; title?: string }>>;
 }) {
   const custom = range.key === "custom";
   // Primary border on the pickers when the shown dates came from them.
@@ -35,8 +38,9 @@ export function StoreRangeFilter({
             nativeButton={false}
             render={<Link href={`${basePath}?${new URLSearchParams({ ...params, range: key })}`} scroll={false} />}
             aria-current={key === range.key ? "page" : undefined}
+            title={labels[key]?.title}
           >
-            {STORE_RANGES[key].label}
+            {labels[key]?.label ?? STORE_RANGES[key].label}
           </Button>
         ))}
       </ButtonGroup>

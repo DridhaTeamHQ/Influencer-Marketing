@@ -13,7 +13,7 @@ import type { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { META_ADS_PLATFORM } from "@/lib/social/snapshots";
 import { ADS_RANGE_KEYS, ADS_RANGE_OPTIONS, parseStoreRange, shiftStoreDay } from "@/lib/stores/range";
-import { errorMessage, isoDay, missingEnv } from "@/lib/stores/shared";
+import { errorMessage, indiaToday, missingEnv } from "@/lib/stores/shared";
 
 const MANUAL_LIMIT = 1;
 const RECENT_DAYS = 7;
@@ -80,7 +80,7 @@ export function metaAdsSyncAllowance(state: SyncState) {
   const now = new Date();
   const running = (state.run?.expiresAt ?? 0) > now.getTime();
   const retryAt = state.retryAt ?? 0;
-  const left = state.manualDay === isoDay(now) ? 0 : MANUAL_LIMIT;
+  const left = state.manualDay === indiaToday() ? 0 : MANUAL_LIMIT;
   const blocked = running
     ? "A Meta Ads sync is already running."
     : retryAt > now.getTime()
@@ -112,7 +112,8 @@ function withSyncLock<T>(accountId: string, work: (tx: Prisma.TransactionClient,
 
 function claimSync(accountId: string, trigger: "daily" | "manual") {
   return withSyncLock(accountId, async (tx, key, state) => {
-    const day = isoDay(new Date());
+    // The ad account reports in India time; "yesterday" must be India's yesterday.
+    const day = indiaToday();
     const allowance = metaAdsSyncAllowance(state);
     if (allowance.blocked) return { message: allowance.blocked };
     if (trigger === "daily" && state.dailyDay === day) return { message: "The daily Meta Ads sync was already started." };
@@ -204,7 +205,7 @@ const SETTLE_DAYS = 4;
 export async function loadMetaAdsExactWindows(accountId: string, windows: MetaAdsDates[], state: SyncState) {
   const found = new Map<string, MetaAdsExactWindow>();
   if (!windows.length) return found;
-  const today = isoDay(new Date());
+  const today = indiaToday();
   const saved = await prisma.socialSnapshot.findMany({
     where: { platform: META_ADS_PLATFORM, key: { in: windows.map((w) => exactKey(accountId, w)) } },
     select: { key: true, data: true },

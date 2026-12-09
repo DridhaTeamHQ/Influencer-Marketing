@@ -9,6 +9,14 @@ import { cached, CLICKS_TTL } from "@/lib/cache";
  * from the utm_source that link sends. Used by the Meta Ads and Google Ads pages.
  */
 
+/**
+ * Both ad accounts report days in India time, so our clicks are counted in India days too;
+ * otherwise each day would be shifted 5½ hours against Meta's spend. India has no DST.
+ */
+export const ADS_TIME_ZONE = "Asia/Kolkata";
+const ADS_UTC_OFFSET = "+05:30";
+/** The instant a YYYY-MM-DD day starts in India. */
+const indiaMidnight = (day: string) => new Date(`${day}T00:00:00${ADS_UTC_OFFSET}`);
 
 export type ResultDay = { date: string; clicks: number; androidClicks: number; iosClicks: number; installs: number | null };
 
@@ -51,13 +59,13 @@ async function readGetLinkResults(code: string, range: StoreRange): Promise<Link
 
   const [clicks, csvDays, listingDays] = await Promise.all([
     prisma.$queryRaw<{ day: Date; clicks: number; android: number; ios: number }[]>`
-      SELECT date_trunc('day', "createdAt") AS day,
+      SELECT date_trunc('day', ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${ADS_TIME_ZONE}) AS day,
              count(*)::int AS clicks,
              count(*) FILTER (WHERE device = 'ANDROID')::int AS android,
              count(*) FILTER (WHERE device = 'IOS')::int AS ios
       FROM "Click"
       WHERE "linkId" = ${link.id} AND "isBot" = false
-        AND "createdAt" >= ${dbDate(range.from)} AND "createdAt" < ${new Date(dbDate(range.to).getTime() + 86_400_000)}
+        AND "createdAt" >= ${indiaMidnight(range.from)} AND "createdAt" < ${new Date(indiaMidnight(range.to).getTime() + 86_400_000)}
       GROUP BY 1`,
     prisma.storeStat.findMany({ where: { ...csv, date: between }, distinct: ["date"], select: { date: true } }),
     prisma.storeStat.findMany({ where: { ...listing, date: between }, distinct: ["date"], select: { date: true } }),

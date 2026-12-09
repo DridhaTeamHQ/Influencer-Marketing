@@ -33,7 +33,7 @@ import {
 import { percentChange } from "@/lib/analytics";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
-import { ADS_RANGE_KEYS, type StoreRange } from "@/lib/stores/range";
+import { ADS_RANGE_KEYS, ADS_RANGE_LABELS, type StoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Google Ads";
@@ -101,6 +101,8 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
   const playInstalls = withInstalls.reduce((s, d) => s + (d.installs ?? 0), 0);
   const androidClicksWithInstalls = withInstalls.reduce((s, d) => s + d.androidClicks, 0);
   const installsThrough = withInstalls.at(-1)?.date;
+  // "Current" runs past Google Play's latest day, so install numbers would mislead there.
+  const showInstalls = range.key !== "current";
 
   return (
     <div className="space-y-6">
@@ -122,7 +124,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
           {shortDate(range.from)} – {shortDate(range.to)}
           <span className="ml-2 text-sm font-normal text-muted-foreground">{range.days} days</span>
         </h2>
-        <StoreRangeFilter range={range} basePath={routes.ads} params={{ platform: "google" }} keys={ADS_RANGE_KEYS} />
+        <StoreRangeFilter range={range} basePath={routes.ads} params={{ platform: "google" }} keys={ADS_RANGE_KEYS} labels={ADS_RANGE_LABELS} />
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
@@ -149,6 +151,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
         <StatCard
           icon={<MousePointerClickIcon />}
           label="Average cost per click"
+          invert
           value={fmtMoney(ratio(totals.cost, totals.clicks))}
           change={change(ratio(totals.cost, totals.clicks), ratio(prev.cost, prev.clicks))}
           hint="Spend ÷ clicks"
@@ -156,6 +159,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
         <StatCard
           icon={<GaugeIcon />}
           label="CPM"
+          invert
           value={fmtMoney(ratio(totals.cost * 1000, totals.impressions))}
           change={change(ratio(totals.cost * 1000, totals.impressions), ratio(prev.cost * 1000, prev.impressions))}
           hint="Cost per 1,000 impressions"
@@ -171,6 +175,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
         <StatCard
           icon={<WalletIcon />}
           label="Cost per conversion"
+          invert
           value={fmtMoney(ratio(totals.cost, totals.conversions))}
           change={change(ratio(totals.cost, totals.conversions), ratio(prev.cost, prev.conversions))}
           hint="Spend ÷ conversions"
@@ -186,23 +191,27 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
             value={formatNumber(ourClicks)}
             hint={`${formatNumber(androidClicks)} Android · ${formatNumber(iosClicks)} iOS · counted by us, bots left out`}
           />
-          <StatCard
-            icon={<DownloadIcon />}
-            accent="android"
-            label="Android installs"
-            value={installsThrough ? formatNumber(playInstalls) : "—"}
-            hint={
-              installsThrough
-                ? `utm_source “${results.playSource || "—"}”, up to ${shortDate(installsThrough)} (latest Google Play data)`
-                : "No Google Play data for these days yet"
-            }
-          />
-          <StatCard
-            icon={<SmartphoneIcon />}
-            label="Click → install"
-            value={pct(ratio(playInstalls, androidClicksWithInstalls))}
-            hint="Android installs ÷ Android clicks, same days"
-          />
+          {showInstalls && (
+            <>
+              <StatCard
+                icon={<DownloadIcon />}
+                accent="android"
+                label="Android installs"
+                value={installsThrough ? formatNumber(playInstalls) : "—"}
+                hint={
+                  installsThrough
+                    ? `utm_source “${results.playSource || "—"}”, up to ${shortDate(installsThrough)} (latest Google Play data)`
+                    : "No Google Play data for these days yet"
+                }
+              />
+              <StatCard
+                icon={<SmartphoneIcon />}
+                label="Click → install"
+                value={pct(ratio(playInstalls, androidClicksWithInstalls))}
+                hint="Android installs ÷ Android clicks, same days"
+              />
+            </>
+          )}
         </Section>
       ) : (
         <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
@@ -215,7 +224,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
       <Card>
         <CardHeader>
           <CardTitle>Spend and conversions</CardTitle>
-          <CardDescription>Spend per day, and Google Ads conversions on the same day</CardDescription>
+          <CardDescription>Spend per day, and Google Ads conversions credited to that day’s ad clicks</CardDescription>
         </CardHeader>
         <CardContent>
           {totals.cost > 0 ? (

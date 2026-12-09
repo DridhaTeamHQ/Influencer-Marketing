@@ -19,6 +19,7 @@ export function StatCard({
   icon,
   accent = "primary",
   tag,
+  invert = false,
 }: {
   label: string;
   value: string;
@@ -29,7 +30,11 @@ export function StatCard({
   accent?: keyof typeof ACCENTS;
   /** Shown next to the label, e.g. how exact the number is. */
   tag?: React.ReactNode;
+  /** For costs: a drop is good (green) and a rise is bad (red). */
+  invert?: boolean;
 }) {
+  const good = change === null || (change !== undefined && (invert ? change < 0 : change > 0));
+  const bad = change != null && (invert ? change > 0 : change < 0);
   return (
     <Card>
       <CardHeader>
@@ -56,9 +61,9 @@ export function StatCard({
           <span
             className={cn(
               "inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium",
-              change === null || change > 0
+              good
                 ? "bg-primary/10 text-primary dark:bg-primary/30 dark:text-primary-foreground"
-                : change < 0
+                : bad
                   ? "bg-destructive/10 text-destructive"
                   : "bg-muted text-foreground",
             )}

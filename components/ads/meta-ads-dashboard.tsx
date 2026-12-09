@@ -7,7 +7,6 @@ import {
   MousePointerClickIcon,
   PercentIcon,
   RepeatIcon,
-  SmartphoneIcon,
   UsersIcon,
   WalletIcon,
 } from "lucide-react";
@@ -49,7 +48,7 @@ import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
 import { percentChange } from "@/lib/analytics";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
-import { ADS_RANGE_KEYS, type StoreRange } from "@/lib/stores/range";
+import { ADS_RANGE_KEYS, ADS_RANGE_LABELS, type StoreRange } from "@/lib/stores/range";
 import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Meta Ads";
@@ -127,6 +126,7 @@ export async function MetaAdsDashboard({
           basePath={routes.ads}
           params={rangeParams}
           keys={ADS_RANGE_KEYS}
+          labels={ADS_RANGE_LABELS}
         />
         <Card>
           <CardHeader>
@@ -159,28 +159,14 @@ export async function MetaAdsDashboard({
   });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
 
-  // Our side, per day, next to Meta's spend.
-  const trackingByDate = new Map(results?.daily.map((day) => [day.date, day]));
-  const days = daily.map((d) => ({
-    ...d,
-    ...(trackingByDate.get(d.date) ?? {
-      clicks: 0,
-      androidClicks: 0,
-      iosClicks: 0,
-      installs: null,
-    }),
-  }));
-  const ourClicks = days.reduce((s, d) => s + d.clicks, 0);
-  const androidClicks = days.reduce((s, d) => s + d.androidClicks, 0);
-  const iosClicks = days.reduce((s, d) => s + d.iosClicks, 0);
+  // Google Play installs from the link's UTM, per day, next to Meta's spend. Clicks on
+  // /r/meta come from everywhere the link is shared, so they're on the Overview tab (locked for now).
+  const installsByDate = new Map(results?.daily.map((day) => [day.date, day.installs]));
+  const days = daily.map((d) => ({ ...d, installs: installsByDate.get(d.date) ?? null }));
   // Installs only count days Google Play has published, so cost per install uses the same days' spend.
   const withInstalls = days.filter((d) => d.installs !== null);
   const installs = withInstalls.reduce((s, d) => s + (d.installs ?? 0), 0);
   const spendWithInstalls = withInstalls.reduce((s, d) => s + d.spend, 0);
-  const androidClicksWithInstalls = withInstalls.reduce(
-    (s, d) => s + d.androidClicks,
-    0,
-  );
   const installsThrough = withInstalls.at(-1)?.date;
   const hideInstalls = range.key === "current";
 
@@ -238,13 +224,15 @@ export async function MetaAdsDashboard({
           basePath={routes.ads}
           params={rangeParams}
           keys={ADS_RANGE_KEYS}
+          labels={ADS_RANGE_LABELS}
         />
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
         Meta Ads reports use saved data from the daily sync or Fetch now. Meta
-        reports dates in {account.timezone}. Tracked clicks come from /r/
-        {META_LINK_CODE}. Google Play installs use store listing acquisitions
+        reports dates in {account.timezone}. Clicks on /r/{META_LINK_CODE} aren’t
+        shown here: the link is shared in more places than the ads. Google Play
+        installs use store listing acquisitions
         with utm_source “{results?.playSource || "—"}” (your daily Play UTM
         upload, otherwise Google’s report).
       </p>
@@ -304,6 +292,7 @@ export async function MetaAdsDashboard({
         <StatCard
           icon={<MousePointerClickIcon />}
           label="Cost per link click"
+          invert
           value={fmtMoney(ratio(totals.spend, totals.linkClicks))}
           change={change(
             ratio(totals.spend, totals.linkClicks),
@@ -314,6 +303,7 @@ export async function MetaAdsDashboard({
         <StatCard
           icon={<GaugeIcon />}
           label="CPM"
+          invert
           value={fmtMoney(ratio(totals.spend * 1000, totals.impressions))}
           change={change(
             ratio(totals.spend * 1000, totals.impressions),
@@ -333,54 +323,38 @@ export async function MetaAdsDashboard({
         />
       </Section>
 
-      {results ? (
+      {/* "Current" runs past Google Play's latest day, so install numbers would mislead there. */}
+      {results && !hideInstalls && (
         <Section title="What the ads brought">
           <StatCard
-            icon={<MousePointerClickIcon />}
-            accent="ios"
-            label={`Clicks on /r/${META_LINK_CODE}`}
-            value={formatNumber(ourClicks)}
-            hint={`${formatNumber(androidClicks)} Android · ${formatNumber(iosClicks)} iOS · counted by us, bots left out`}
+            icon={<DownloadIcon />}
+            accent="android"
+            label="Google Play Android installs"
+            value={installsThrough ? formatNumber(installs) : "—"}
+            hint={
+              installsThrough
+                ? `Up to ${shortDate(installsThrough)} (latest Google Play data)`
+                : "No Google Play data for these days yet"
+            }
           />
-          {/* "Current" runs past Google Play's latest day, so install numbers would mislead there. */}
-          {!hideInstalls && (
-            <>
-              <StatCard
-                icon={<DownloadIcon />}
-                accent="android"
-                label="Google Play Android installs"
-                value={installsThrough ? formatNumber(installs) : "—"}
-                hint={
-                  installsThrough
-                    ? `Up to ${shortDate(installsThrough)} (latest Google Play data)`
-                    : "No Google Play data for these days yet"
-                }
-              />
-              <StatCard
-                icon={<WalletIcon />}
-                accent="signups"
-                label="Cost per Google Play install"
-                value={fmtMoney(ratio(spendWithInstalls, installs))}
-                hint={
-                  installsThrough
-                    ? `${money.format(spendWithInstalls)} spent ÷ ${formatNumber(installs)} installs, same days`
-                    : undefined
-                }
-              />
-              <StatCard
-                icon={<SmartphoneIcon />}
-                label="Click → install"
-                value={pct(ratio(installs, androidClicksWithInstalls))}
-                hint="Android installs ÷ Android clicks, same days"
-              />
-            </>
-          )}
+          <StatCard
+            icon={<WalletIcon />}
+            accent="signups"
+            label="Cost per Google Play install"
+            value={fmtMoney(ratio(spendWithInstalls, installs))}
+            hint={
+              installsThrough
+                ? `${money.format(spendWithInstalls)} spent ÷ ${formatNumber(installs)} installs, same days`
+                : undefined
+            }
+          />
         </Section>
-      ) : (
+      )}
+      {!results && (
         <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-          No /r/{META_LINK_CODE} link found for tracked clicks and Google Play
-          installs. Add an influencer with the link name “{META_LINK_CODE}” and
-          use that link in your ads.
+          No /r/{META_LINK_CODE} link found for Google Play installs. Add an
+          influencer with the link name “{META_LINK_CODE}” and use that link in
+          your ads.
         </p>
       )}
 
@@ -489,7 +463,6 @@ export async function MetaAdsDashboard({
                 <TableHead className="pl-6">Day</TableHead>
                 <TableHead className="text-right">Spent</TableHead>
                 <TableHead className="text-right">Link clicks (Meta)</TableHead>
-                <TableHead className="text-right">Clicks (ours)</TableHead>
                 <TableHead className="text-right">
                   Google Play installs
                 </TableHead>
@@ -518,9 +491,6 @@ export async function MetaAdsDashboard({
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatNumber(d.linkClicks)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatNumber(d.clicks)}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {d.installs === null ? "—" : formatNumber(d.installs)}
