@@ -11,6 +11,7 @@ import {
   isoDay,
 } from "@/lib/stores/shared";
 import { cleanReferrerName } from "@/lib/stores/store-import";
+import { appleCampaignCsvDays, appleCampaignRows } from "@/lib/stores/apple-campaigns";
 import { cached, STORE_TTL } from "@/lib/cache";
 
 /**
@@ -413,7 +414,37 @@ async function appleReferrers(range: StoreRange) {
     .filter((r) => r.downloads + r.reinstalls > 0)
     .sort((a, b) => b.downloads + b.reinstalls - (a.downloads + a.reinstalls));
   const csvSpan = csvDays.size ? { from: [...csvDays].sort()[0]!, to: [...csvDays].sort().at(-1)! } : null;
+
   return { apps: all.filter((r) => apps.has(r.label)), all, hasData: rows.length > 0, csvSpan };
+}
+
+/** Downloads + re-downloads per campaign: uploaded App Store Connect exports, else Apple's report. */
+async function appleCampaigns(range: StoreRange) {
+  const [rows, csvDays] = await Promise.all([
+    appleCampaignRows({ from: range.from, to: range.to }),
+    appleCampaignCsvDays(range.from, range.to),
+  ]);
+  const merged = new Map<string, BreakdownRow>();
+  for (const r of rows) {
+    const label = noCampaign(r.campaign);
+    const row = merged.get(label) ?? { label, ...zero() };
+    row.downloads += r.downloads;
+    row.reinstalls += r.reinstalls;
+    merged.set(label, row);
+  }
+  const days = rangeDays(range).length;
+  const api =
+    "Apple’s App Downloads report (synced automatically) leaves out small numbers for privacy, so campaigns with only a few downloads a day can be missing or lower; whole months use its monthly file, which leaves out less.";
+  const note = csvDays.length
+    ? `Your App Store Connect uploads cover ${csvDays.length} of ${days} days, for the campaigns in them: those numbers are Total Downloads and match App Store Connect. Other days and campaigns, and “No campaign”: ${api}`
+    : `${api} Upload App Store Connect’s campaign export on the Import page to get every campaign.`;
+  return {
+    rows: [...merged.values()]
+      .filter((r) => r.downloads + r.reinstalls > 0)
+      .sort((a, b) => b.downloads + b.reinstalls - (a.downloads + a.reinstalls)),
+    note,
+    hasData: rows.length > 0,
+  };
 }
 
 /** Says where the referrer numbers for the range came from. */
@@ -459,6 +490,7 @@ async function appStoreReport(range: StoreRange): Promise<StoreReport> {
     analyticsCountries,
     span,
     referrers,
+    appleCampaignList,
   ] =
     await Promise.all([
       perDay(store, sales, current),
@@ -472,6 +504,7 @@ async function appStoreReport(range: StoreRange): Promise<StoreReport> {
       breakdown(store, analyticsByCountry, current, "country", (c) => countryName(c) || "Unknown"),
       dataSpan(store),
       appleReferrers(range),
+      appleCampaigns(range),
     ]);
 
   /** One day's numbers: installs from Sales, deletions and devices from Analytics (plus what it left out, on the typed total's day). */
@@ -549,7 +582,10 @@ async function appStoreReport(range: StoreRange): Promise<StoreReport> {
       referrers.hasData
         ? { key: "utmSource", title: "Source (website / app)", rows: referrers.all, metrics: REFERRER_METRICS, note: referrerNote(referrers.csvSpan) }
         : { key: "utmSource", title: "Source (website / app)", rows: sources },
-      { key: "utmCampaign", title: "Campaign", rows: campaigns },
+      // Only the referrer report has the Campaign column; the Analytics report's is always empty.
+      appleCampaignList.hasData
+        ? { key: "utmCampaign", title: "Campaign", rows: appleCampaignList.rows, metrics: REFERRER_METRICS, note: appleCampaignList.note }
+        : { key: "utmCampaign", title: "Campaign", rows: campaigns },
       { key: "channel", title: "Source type", rows: channels },
       {
         key: "country",

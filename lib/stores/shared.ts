@@ -76,6 +76,13 @@ export const APPLE_REFERRER_REPORTS = {
 } as const;
 
 /**
+ * App Store downloads by campaign (ct=) from App Store Connect exports uploaded on the import page.
+ * They hold every campaign, including the small ones Apple's report leaves out, so for the days
+ * they cover they replace that report's named campaigns.
+ */
+export const APPLE_CAMPAIGN_CSV_REPORT = "apple_campaign_csv";
+
+/**
  * Store listing acquisitions from Play Console Statistics CSVs, "by UTM source" and "by UTM campaign".
  * Google's own report adds every small source/campaign into "Other"; these name each one, so for
  * the days they cover they replace that report's UTM numbers.

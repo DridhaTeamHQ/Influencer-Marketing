@@ -229,9 +229,9 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
         <CardContent>
           {totals.cost > 0 ? (
             <SpendChart
-              data={days.map((d) => ({ date: d.date, spend: d.cost, result: d.conversions }))}
+              data={days.map((d) => ({ date: d.date, spend: d.cost, conversions: d.conversions }))}
               currency={account.currency}
-              resultLabel="Conversions"
+              lines={[{ key: "conversions", label: "Conversions" }]}
             />
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">No spend in these dates</p>

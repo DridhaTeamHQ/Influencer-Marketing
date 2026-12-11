@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import {
   ChevronRightIcon,
   FileSpreadsheetIcon,
+  MegaphoneIcon,
   TagsIcon,
   TicketIcon,
   Trash2Icon,
@@ -11,6 +12,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import {
+  AppCampaignForm,
   AppReferrerForm,
   DeletionsTotalForm,
   PlayUninstallsForm,
@@ -22,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { prisma } from "@/lib/prisma";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
-import { APPLE_REFERRER_REPORTS, PLAY_UTM_REPORTS, daysAgo, isoDay } from "@/lib/stores/shared";
+import { APPLE_CAMPAIGN_CSV_REPORT, APPLE_REFERRER_REPORTS, PLAY_UTM_REPORTS, daysAgo, isoDay } from "@/lib/stores/shared";
 import { PLAY_IMPORT_REPORT, deletionsLeftOut } from "@/lib/stores/stats";
 
 const DESCRIPTION = "Numbers the store APIs don’t give. Pick what you want to add.";
@@ -30,6 +32,7 @@ const DESCRIPTION = "Numbers the store APIs don’t give. Pick what you want to 
 /** Everything that can be imported or typed in, in list order. */
 const SECTIONS = {
   utm: { title: "Play UTM CSV (daily)", store: "Play Store", icon: TagsIcon },
+  campaigns: { title: "App Store campaign CSV (daily)", store: "App Store", icon: MegaphoneIcon },
   deletions: { title: "App Store deletions", store: "App Store", icon: Trash2Icon },
   referrers: { title: "App Store referrer CSV", store: "App Store", icon: FileSpreadsheetIcon },
   uninstalls: { title: "Uninstalls CSV", store: "Play Store", icon: UserMinusIcon },
@@ -75,13 +78,14 @@ async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">
   const requested = (await searchParams).section;
   const section: Section = typeof requested === "string" && requested in SECTIONS ? (requested as Section) : "utm";
 
-  const [deletions, referrersTo, uninstallsTo, referral, utmSourceTo, utmCampaignTo] = await Promise.all([
+  const [deletions, referrersTo, uninstallsTo, referral, utmSourceTo, utmCampaignTo, campaignsTo] = await Promise.all([
     deletionsLeftOut(),
     latestDay(APPLE_REFERRER_REPORTS.CSV),
     latestDay(PLAY_IMPORT_REPORT),
     prisma.referralDownload.findFirst({ orderBy: { date: "desc" }, select: { date: true } }),
     latestDay(PLAY_UTM_REPORTS.source),
     latestDay(PLAY_UTM_REPORTS.campaign),
+    latestDay(APPLE_CAMPAIGN_CSV_REPORT),
   ]);
   const today = daysAgo(0);
   const utmStatus = (label: string, day: string | null) => `${label} ${day ? `up to ${shortDate(day)}` : "not uploaded"}`;
@@ -89,6 +93,7 @@ async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">
   /** What's saved so far, shown under each row's title. */
   const status: Record<Section, string> = {
     utm: `${utmStatus("Source", utmSourceTo)} · ${utmStatus("Campaign", utmCampaignTo)}`,
+    campaigns: campaignsTo ? `Imported up to ${shortDate(campaignsTo)}` : "Not imported yet",
     deletions: deletions ? `${deletions.total} all time, up to ${shortDate(deletions.asOf)}` : "Nothing entered yet",
     referrers: referrersTo ? `Imported up to ${shortDate(referrersTo)}` : "Not imported yet",
     uninstalls: uninstallsTo ? `Imported up to ${shortDate(uninstallsTo)}` : "Not imported yet",
@@ -170,6 +175,44 @@ async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">
               <li>Pick both files below and click Import.</li>
             </Steps>
             <PlayUtmForm />
+          </CardContent>
+        </Card>
+      )}
+
+      {section === "campaigns" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>App Store · Campaign CSV</CardTitle>
+            <CardDescription>
+              Apple’s API leaves out campaigns with only a few downloads a day (like Meta_adds). App Store Connect’s own
+              exports have every campaign. For the days in your files they replace the API’s campaign numbers on the Stores
+              page Campaign tab, each influencer’s Downloads card and the Ads pages.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm font-medium">Every campaign, many days, one file</p>
+            <Steps>
+              <li>
+                App Store Connect → dailymattr → Analytics → <B>Metrics</B>.
+              </li>
+              <li>
+                <B>Downloads: Total Downloads</B>, change <B>By Date</B> to <B>By Campaign</B>, and set the chart to{" "}
+                <B>Days</B>.
+              </li>
+              <li>Pick the dates (when you upload daily, the last 7 days is enough), then ••• → export the CSV.</li>
+            </Steps>
+            <p className="text-sm font-medium">Other exports that work</p>
+            <Steps>
+              <li>
+                Metrics with <B>By Date</B> and only <B>one campaign</B> in the Campaign filter: that campaign, every day. With
+                several campaigns picked the file adds them together, so it’s refused.
+              </li>
+              <li>
+                Acquisition → <B>Campaigns</B> → date button → <B>Days</B> → <B>one day</B> → export (⤓). Lifetime or Last 7
+                Days are one total for many days and can’t be split, so they’re refused.
+              </li>
+            </Steps>
+            <AppCampaignForm />
           </CardContent>
         </Card>
       )}

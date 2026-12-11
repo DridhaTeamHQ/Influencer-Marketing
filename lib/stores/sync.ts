@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import type { AppStore } from "@/lib/generated/prisma/enums";
 import { appStoreMissingEnv, syncAppStore } from "@/lib/stores/app-store";
@@ -72,4 +73,23 @@ export function runSync(store: AppStore, oidcToken: string | null) {
   })().finally(() => running.delete(store));
   running.set(store, job);
   return job;
+}
+
+/** Every store whose API keys are set. */
+export const connectedStores = () => (["GOOGLE_PLAY", "APP_STORE"] as const).filter((s) => !missingEnvFor(s).length);
+
+/**
+ * For pages that show store numbers without being the App Stores page (Ads): copies new reports
+ * after the response when the last sync is stale, the way the App Stores page does, so install
+ * numbers don't wait for someone to open that page. Read Vercel's OIDC token from the request
+ * first and pass it in: `after` can't read request headers in a Server Component.
+ */
+export function syncStaleStoresLater(oidcToken: string | null) {
+  after(() =>
+    Promise.all(
+      connectedStores().map(async (store) => {
+        if ((await getSyncStatus(store)).stale) await runSync(store, oidcToken);
+      }),
+    ),
+  );
 }

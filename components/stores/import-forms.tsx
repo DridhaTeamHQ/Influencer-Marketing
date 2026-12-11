@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import {
+  importAppCampaigns,
   importAppReferrers,
   importPlayUninstalls,
   importPlayUtm,
@@ -42,11 +43,22 @@ function SubmitButton({ pending, children }: { pending: boolean; children: React
   );
 }
 
-function CsvField({ id, error, description }: { id: string; error?: { message: string }[]; description?: string }) {
+function CsvField({
+  id,
+  error,
+  description,
+  multiple = false,
+}: {
+  id: string;
+  error?: { message: string }[];
+  description?: string;
+  /** Lets several files be picked at once. */
+  multiple?: boolean;
+}) {
   return (
     <Field data-invalid={!!error || undefined}>
-      <FieldLabel htmlFor={id}>CSV file</FieldLabel>
-      <Input id={id} name="file" type="file" accept=".csv,text/csv" required aria-invalid={!!error} />
+      <FieldLabel htmlFor={id}>{multiple ? "CSV files" : "CSV file"}</FieldLabel>
+      <Input id={id} name="file" type="file" accept=".csv,text/csv" required multiple={multiple} aria-invalid={!!error} />
       {description && <FieldDescription>{description}</FieldDescription>}
       <FieldError errors={error} />
     </Field>
@@ -99,6 +111,29 @@ export function AppReferrerForm() {
         error={error}
         description="For the days in the file these replace Apple’s API numbers. Uploading the same days again replaces them."
       />
+      <div className="flex justify-end">
+        <SubmitButton pending={pending}>Import</SubmitButton>
+      </div>
+    </form>
+  );
+}
+
+/** App Store Connect Campaigns page exports, one file per day; each file says its own day. */
+export function AppCampaignForm() {
+  const { form, formAction, pending, error, state } = useImport(importAppCampaigns, "Campaigns imported");
+  return (
+    <form ref={form} action={formAction} className="space-y-4">
+      <CsvField
+        id="campaign-file"
+        multiple
+        error={error}
+        description="Pick one or more files. The days are read from the files themselves, and a day you upload again is replaced."
+      />
+      {state.ok && state.message && (
+        <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground" role="status">
+          {state.message}
+        </p>
+      )}
       <div className="flex justify-end">
         <SubmitButton pending={pending}>Import</SubmitButton>
       </div>

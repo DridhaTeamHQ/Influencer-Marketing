@@ -6,15 +6,17 @@ import { prisma } from "@/lib/prisma";
 import type { AppStore } from "@/lib/generated/prisma/enums";
 import { routes } from "@/lib/routes";
 import { requireSection } from "@/lib/session";
-import { APPLE_DELETIONS_TOTAL_REPORT, APPLE_REFERRER_REPORTS, PLAY_UTM_REPORTS, dbDate, errorMessage } from "@/lib/stores/shared";
+import { APPLE_CAMPAIGN_CSV_REPORT, APPLE_DELETIONS_TOTAL_REPORT, APPLE_REFERRER_REPORTS, PLAY_UTM_REPORTS, dbDate, errorMessage } from "@/lib/stores/shared";
 import { PLAY_IMPORT_REPORT, deletionsLeftOut } from "@/lib/stores/stats";
 import {
   PLAY_UTM_NOT_EXPORTED,
   decodeCsv,
+  parseAppCampaignCsv,
   parseAppReferrerCsv,
   parseDailyCountCsv,
   parsePlayUtmCsv,
   parseReferralCodesCsv,
+  type ParsedAppCampaigns,
   type ParsedPlayUtm,
   type PlayUtmKind,
 } from "@/lib/stores/store-import";
@@ -122,13 +124,79 @@ export async function importAppReferrers(_prev: ImportState, formData: FormData)
   }
 }
 
+const fmtDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** At most this many campaign exports in one import (one file per day). */
+const MAX_CAMPAIGN_FILES = 120;
+
+/**
+ * Imports App Store Connect campaign exports, one or many at once. A Campaigns page export is one
+ * whole day (its Start Date and End Date say which) and replaces that day; a Metrics export replaces
+ * only its campaigns on its days. Files covering several days in one total are refused, since they
+ * can't be split. For what they cover, uploads replace Apple's report, which leaves out small campaigns.
+ */
+export async function importAppCampaigns(_prev: ImportState, formData: FormData): Promise<ImportState> {
+  await requireStoreAccess();
+  const files = formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+  if (files.length === 0) return { ok: false, message: "Choose the CSV file(s) to import." };
+  if (files.length > MAX_CAMPAIGN_FILES) return { ok: false, message: `Import at most ${MAX_CAMPAIGN_FILES} files at a time.` };
+  const tooBig = files.find((f) => f.size > MAX_BYTES);
+  if (tooBig) return { ok: false, message: `${tooBig.name} is too big for a campaigns export (max 2 MB).` };
+
+  try {
+    const parsed: ParsedAppCampaigns[] = [];
+    for (const file of files) {
+      try {
+        parsed.push(parseAppCampaignCsv(decodeCsv(new Uint8Array(await file.arrayBuffer()))));
+      } catch (error) {
+        // Nothing is saved when any file is wrong, so a batch never lands half done.
+        throw new Error(`${file.name}: ${errorMessage(error)} Nothing was imported.`);
+      }
+    }
+    const days = [...new Set(parsed.flatMap((p) => p.days))].sort();
+    const future = days.find((d) => dbDate(d).getTime() > Date.now());
+    if (future) return { ok: false, message: `A file is dated ${future}, which hasn’t happened yet. Nothing was imported.` };
+
+    // In file order, so a day or campaign in two files takes the numbers of the file picked last.
+    await prisma.$transaction(
+      parsed.flatMap((p) => {
+        const where = { store: "APP_STORE" as const, report: APPLE_CAMPAIGN_CSV_REPORT, date: { in: p.days.map(dbDate) } };
+        return [
+          prisma.storeStat.deleteMany({
+            where: p.complete
+              ? where
+              : { ...where, OR: p.campaigns.map((c) => ({ utmCampaign: { equals: c, mode: "insensitive" as const } })) },
+          }),
+          prisma.storeStat.createMany({
+            data: p.rows.map((r) => ({
+              store: "APP_STORE" as const,
+              report: APPLE_CAMPAIGN_CSV_REPORT,
+              split: "SOURCE" as const,
+              date: dbDate(r.date),
+              utmCampaign: r.campaign,
+              downloads: r.count,
+            })),
+          }),
+        ];
+      }),
+    );
+    await refreshStorePages();
+
+    const byName = new Map<string, number>();
+    for (const r of parsed.flatMap((p) => p.rows)) if (r.campaign) byName.set(r.campaign, (byName.get(r.campaign) ?? 0) + r.count);
+    const list = [...byName].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} ${n.toLocaleString("en")}`);
+    const span = days.length === 1 ? fmtDay(days[0]!) : `${days.length} days (${fmtDay(days[0]!)} – ${fmtDay(days.at(-1)!)})`;
+    return { ok: true, message: `Imported ${span}: ${list.length ? list.join(", ") : "no campaign downloads"}.` };
+  } catch (error) {
+    return { ok: false, message: errorMessage(error) };
+  }
+}
+
 const UTM_FILES: { kind: PlayUtmKind; field: string; label: string }[] = [
   { kind: "source", field: "sourceFile", label: "UTM source" },
   { kind: "campaign", field: "campaignFile", label: "UTM campaign" },
 ];
-
-const fmtDay = (day: string) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
 /** "UTM source: 1,234 acquisitions, Nov 7 – Dec 4. Top: meta_ads 400, instagram 52, …" */
 function utmSummary(label: string, parsed: ParsedPlayUtm) {

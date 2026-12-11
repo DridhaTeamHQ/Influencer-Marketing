@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { LockIcon } from "lucide-react";
+import { headers } from "next/headers";
 import { connection } from "next/server";
 import { AdsOverview, AdsOverviewSkeleton } from "@/components/ads/ads-overview";
 import { GoogleAdsDashboard, GoogleAdsDashboardSkeleton } from "@/components/ads/google-ads-dashboard";
@@ -12,6 +13,7 @@ import { parseMetaAdsReport } from "@/lib/ads/meta-ads";
 import { routes } from "@/lib/routes";
 import { ADS_RANGE_OPTIONS, parseStoreRange } from "@/lib/stores/range";
 import { indiaToday } from "@/lib/stores/shared";
+import { syncStaleStoresLater } from "@/lib/stores/sync";
 
 export const maxDuration = 180;
 
@@ -39,6 +41,8 @@ async function AdsView({ searchParams }: Pick<PageProps<"/dridha/ads">, "searchP
   const platform = platforms.find((p) => p.key === params.platform && !("locked" in p && p.locked))?.key ?? "meta";
   // The ad accounts report in India time, so "today" is India's date.
   const range = parseStoreRange(params, indiaToday(), ADS_RANGE_OPTIONS);
+  // Installs come from the store reports: copy new ones after this response if they're stale.
+  syncStaleStoresLater((await headers()).get("x-vercel-oidc-token"));
 
   return (
     <>

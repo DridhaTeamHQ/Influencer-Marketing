@@ -50,7 +50,7 @@ export function NotesInfo({ notes, label = "About these numbers" }: { notes: str
       >
         <InfoIcon className="size-4" />
       </TooltipTrigger>
-      <TooltipContent className="max-w-96 space-y-2 text-left">
+      <TooltipContent className="max-w-72 flex-col items-start gap-1.5 text-left">
         {notes.map((note) => (
           <p key={note}>{note}</p>
         ))}

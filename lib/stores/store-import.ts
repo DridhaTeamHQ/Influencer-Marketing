@@ -200,6 +200,132 @@ export function parseAppReferrerCsv(text: string): ParsedReferrers {
   return { rows: rows.map((r) => ({ date: r.date, referrer: r.name, count: r.count })), referrers: names };
 }
 
+export type ParsedAppCampaigns = {
+  rows: { date: string; campaign: string; count: number }[];
+  campaigns: string[];
+  days: string[];
+  /**
+   * The file lists every campaign for its days (a Campaigns page export), so a campaign it doesn't
+   * list had 0 those days; it's saved with an empty-named marker row per day. Otherwise (a Metrics
+   * export) it only covers the campaigns in it.
+   */
+  complete: boolean;
+};
+
+/** The "Start Date,9/11/26" and "End Date,12/9/26" lines App Store Connect writes above its tables. */
+function exportDates(table: string[][]) {
+  const value = (label: RegExp) => {
+    const row = table.find((r) => label.test(r[0] ?? ""));
+    return row ? parseDay(row[1] ?? "") : null;
+  };
+  const from = value(/^start\s*date$/i);
+  const to = value(/^end\s*date$/i);
+  return from && to ? { from, to } : null;
+}
+
+const DAY_MS = 86_400_000;
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
+const longDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** A Metrics export must have one row per day; Weeks or Months would put a whole period on one day. */
+function requireDaily(days: string[], dates: { from: string; to: string } | null) {
+  const sorted = [...days].sort();
+  const gap = sorted.some((d, i) => i > 0 && daysBetween(sorted[i - 1]!, d) !== 2);
+  const short = dates !== null && sorted.length !== daysBetween(dates.from, dates.to);
+  if (gap || short) throw new Error("This file has one row per week or month. In Metrics set the chart to Days, then export again.");
+}
+
+const SPLIT_BY_CAMPAIGN = "In Metrics change “By Date” to “By Campaign” (chart set to Days), then export again.";
+
+/**
+ * Reads an App Store Connect campaigns export:
+ * - Metrics, Total Downloads “By Campaign”, Days: a Date column and one column per campaign. The best
+ *   one: every campaign, every day, in one file.
+ * - Metrics, Total Downloads “By Date”, Days, with one campaign picked in the Campaign filter (named on
+ *   the "Campaign" line above the table): that campaign, every day. With several campaigns picked the
+ *   column adds them together and can't be split, so it's refused.
+ * - Acquisition → Campaigns, exported with ⤓: one total per campaign for the dates on its "Start Date"
+ *   and "End Date" lines, so only a single day is accepted.
+ */
+export function parseAppCampaignCsv(text: string): ParsedAppCampaigns {
+  const table = readRows(text);
+  const dates = exportDates(table);
+  const dateHeader = table.findIndex((r) => /^(date|day)$/i.test(r[0]?.trim() ?? ""));
+  const tableHeader = table.findIndex((r) => r.some((c) => /^(name|campaign)s?$/i.test(c)) && r.some((c) => /downloads?/i.test(c)));
+  const done = (rows: ParsedAppCampaigns["rows"], complete: boolean): ParsedAppCampaigns => ({
+    rows,
+    campaigns: [...new Set(rows.map((r) => r.campaign).filter(Boolean))],
+    days: [...new Set(rows.map((r) => r.date))].sort(),
+    complete,
+  });
+
+  // Campaigns page export: one total per campaign, no Date column.
+  if (tableHeader >= 0 && dateHeader < 0) {
+    if (!dates) {
+      throw new Error("Couldn’t find the file’s Start Date and End Date. Upload the file exactly as App Store Connect’s Campaigns page exports it.");
+    }
+    if (dates.from !== dates.to) {
+      throw new Error(
+        `This file is one total for ${longDay(dates.from)} – ${longDay(dates.to)} (${daysBetween(dates.from, dates.to)} days), so it can’t be split into days. Pick one day in App Store Connect (date button → Days), or use a Metrics export for many days.`,
+      );
+    }
+    const header = table[tableHeader]!;
+    const nameCol = header.findIndex((c) => /^(name|campaign)s?$/i.test(c));
+    const countCol = header.findIndex((c) => /total downloads?/i.test(c));
+    const col = countCol >= 0 ? countCol : header.findIndex((c) => /downloads?/i.test(c));
+    const rows: ParsedAppCampaigns["rows"] = [{ date: dates.from, campaign: "", count: 0 }];
+    for (const r of table.slice(tableHeader + 1)) {
+      const campaign = r[nameCol]?.trim() ?? "";
+      const count = toNumber(r[col] ?? "");
+      if (!campaign || TOTAL_NAME.test(campaign) || count === null) continue;
+      rows.push({ date: dates.from, campaign, count: Math.round(count) });
+    }
+    return done(rows, true);
+  }
+
+  if (dateHeader < 0) throw new Error(`Couldn’t read this file as an App Store Connect campaigns export. ${SPLIT_BY_CAMPAIGN}`);
+  const header = table[dateHeader]!.map((c) => c.trim());
+  const valueColumns = header.slice(1).filter(Boolean);
+  if (valueColumns.some((c) => /downloads?/i.test(c) && !/total downloads?/i.test(c))) {
+    throw new Error("This export isn’t Total Downloads. In Metrics pick Downloads: Total Downloads, then export again.");
+  }
+
+  // "By Date": one Total Downloads column for the campaign(s) in the Campaign filter.
+  if (valueColumns.length === 1 && TOTAL_NAME.test(valueColumns[0]!)) {
+    const filter = table.find((r) => /^campaigns?$/i.test(r[0]?.trim() ?? "") && !r.some((c) => /downloads?/i.test(c)));
+    const picked = filter?.slice(1).map((c) => c.trim()).filter(Boolean) ?? [];
+    if (picked.length === 0) throw new Error(`This file is the app’s downloads, not one campaign’s. ${SPLIT_BY_CAMPAIGN}`);
+    if (picked.length > 1) {
+      throw new Error(
+        `This file adds ${picked.length} campaigns together (${picked.join(", ")}), so each one’s downloads can’t be told apart. ${SPLIT_BY_CAMPAIGN} Or keep only one campaign in the Campaign filter.`,
+      );
+    }
+    const rows: ParsedAppCampaigns["rows"] = [];
+    for (const r of table.slice(dateHeader + 1)) {
+      const date = parseDay(r[0] ?? "");
+      const count = toNumber(r[1] ?? "");
+      if (date && count !== null) rows.push({ date, campaign: picked[0]!, count: Math.round(count) });
+    }
+    if (rows.length === 0) throw new Error("No dated rows found in the file.");
+    requireDaily(rows.map((r) => r.date), dates);
+    return done(rows, false);
+  }
+
+  // "By Campaign": a Date column and one Total Downloads column per campaign.
+  const rows = parseByNameCsv(text, {
+    nameColumn: /^campaigns?$/i,
+    cleanName: cleanReferrerName,
+    errors: {
+      noDate: `Couldn’t find the Date column. ${SPLIT_BY_CAMPAIGN}`,
+      noCount: "No downloads column found next to the campaign names.",
+      noNames: `No campaign columns found next to the dates. ${SPLIT_BY_CAMPAIGN}`,
+    },
+  }).rows.map((r) => ({ date: r.date, campaign: r.name, count: r.count }));
+  requireDaily([...new Set(rows.map((r) => r.date))], dates);
+  return done(rows, false);
+}
+
 export type PlayUtmKind = "source" | "campaign";
 
 /** Installs Play Console puts in a total but not in a column: sources or campaigns not ticked before exporting. */

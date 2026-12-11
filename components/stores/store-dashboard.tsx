@@ -438,23 +438,25 @@ function MetricCard({
 
 function BreakdownCard({ report }: { report: StoreReport }) {
   const { has } = report;
+  // Campaign first (and open by default): it's the tab that ties installs to influencers and ads.
+  const breakdowns = [...report.breakdowns].sort((a, b) => Number(b.key === "utmCampaign") - Number(a.key === "utmCampaign"));
   return (
     <Card className="pb-0">
-      <Tabs defaultValue={report.breakdowns[0]!.key} className="gap-0">
+      <Tabs defaultValue={breakdowns[0]!.key} className="gap-0">
         <CardHeader>
           <CardTitle>Where installs came from</CardTitle>
           <CardDescription>Totals for the selected dates</CardDescription>
         </CardHeader>
         <div className="overflow-x-auto px-6 pt-4 pb-4">
           <TabsList>
-            {report.breakdowns.map((b) => (
+            {breakdowns.map((b) => (
               <TabsTrigger key={b.key} value={b.key}>
                 {b.title}
               </TabsTrigger>
             ))}
           </TabsList>
         </div>
-        {report.breakdowns.map((b) => (
+        {breakdowns.map((b) => (
           <TabsContent key={b.key} value={b.key}>
             {b.note && <p className="px-6 pb-3 text-xs text-muted-foreground">{b.note}</p>}
             {b.rows.length === 0 ? (

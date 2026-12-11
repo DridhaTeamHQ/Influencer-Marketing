@@ -8,18 +8,27 @@ const shortDate = (value: string) =>
 const longDate = (value: string) =>
   new Date(`${value}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-/** `result` is what the spend brought that day (installs, conversions), null when not known yet. */
-export type SpendDay = { date: string; spend: number; result: number | null };
+/** One line of what the spend brought (installs from one store, conversions): its key in the data, and its name. */
+export type ResultLine = { key: string; label: string };
 
-/** Spend per day (bars, left axis) and what it brought (line, right axis). Used by the Meta Ads and Google Ads pages. */
-export function SpendChart({ data, currency, resultLabel }: { data: SpendDay[]; currency: string; resultLabel: string }) {
-  const config = {
+/** A day's spend, and one value per result line (by its key); null when not known yet. */
+export type SpendDay = { date: string; spend: number; [result: string]: string | number | null };
+
+/** Line colours in order; the spend bars use --chart-1. */
+const LINE_COLORS = ["var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
+
+/**
+ * Spend per day (bars, left axis) and what it brought (one line per result, right axis), e.g. Google
+ * Play and App Store installs as separate lines. Used by the Meta Ads and Google Ads pages.
+ */
+export function SpendChart({ data, currency, lines }: { data: SpendDay[]; currency: string; lines: ResultLine[] }) {
+  const config: ChartConfig = {
     spend: { label: "Spend", color: "var(--chart-1)" },
-    result: { label: resultLabel, color: "var(--chart-2)" },
-  } satisfies ChartConfig;
+    ...Object.fromEntries(lines.map((line, i) => [line.key, { label: line.label, color: LINE_COLORS[i % LINE_COLORS.length] }])),
+  };
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 0 });
   // Only the stretch with activity: a long range with a few weeks of ads would squash them to slivers.
-  const active = (d: SpendDay) => d.spend > 0 || (d.result ?? 0) > 0;
+  const active = (d: SpendDay) => d.spend > 0 || lines.some((line) => Number(d[line.key] ?? 0) > 0);
   const first = data.findIndex(active);
   const last = data.findLastIndex(active);
   const shown = first === -1 ? data : data.slice(first, last + 1);
@@ -44,7 +53,7 @@ export function SpendChart({ data, currency, resultLabel }: { data: SpendDay[]; 
                 labelFormatter={(v) => shortDate(String(v))}
                 formatter={(value, name) => (
                   <div className="flex w-full items-center justify-between gap-4">
-                    <span className="text-muted-foreground">{config[name as keyof typeof config]?.label ?? name}</span>
+                    <span className="text-muted-foreground">{config[String(name)]?.label ?? name}</span>
                     <span className="font-mono font-medium tabular-nums">
                       {name === "spend" ? money.format(Number(value)) : Number(value).toLocaleString("en")}
                     </span>
@@ -55,7 +64,18 @@ export function SpendChart({ data, currency, resultLabel }: { data: SpendDay[]; 
           />
           <ChartLegend content={<ChartLegendContent />} />
           <Bar yAxisId="spend" dataKey="spend" fill="var(--color-spend)" radius={[4, 4, 0, 0]} maxBarSize={20} />
-          <Line yAxisId="result" dataKey="result" type="monotone" stroke="var(--color-result)" strokeWidth={2} dot={false} connectNulls={false} />
+          {lines.map((line) => (
+            <Line
+              key={line.key}
+              yAxisId="result"
+              dataKey={line.key}
+              type="monotone"
+              stroke={`var(--color-${line.key})`}
+              strokeWidth={2}
+              dot={false}
+              connectNulls={false}
+            />
+          ))}
         </ComposedChart>
       </ChartContainer>
     </div>
