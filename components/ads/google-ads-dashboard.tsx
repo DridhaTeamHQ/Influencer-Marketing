@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { connection } from "next/server";
 import {
   DownloadIcon,
@@ -13,6 +14,7 @@ import { PageHeader } from "@/components/page-header";
 import { StaleNotice } from "@/components/social/stale-notice";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -22,6 +24,8 @@ import {
   GOOGLE_ADS_SCOPE,
   googleAdsMissingEnv,
   loadGoogleAds,
+  type GoogleAdsReport,
+  type GoogleBreakdown,
   type GoogleTotals,
 } from "@/lib/ads/google-ads";
 import { percentChange } from "@/lib/analytics";
@@ -63,7 +67,7 @@ export function GoogleAdsDashboardSkeleton() {
   );
 }
 
-export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
+export async function GoogleAdsDashboard({ range, report }: { range: StoreRange; report?: GoogleAdsReportKey }) {
   await connection();
   const missing = googleAdsMissingEnv();
   if (missing.length) return <SetupNeeded missing={missing} />;
@@ -76,7 +80,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
   }
   // Only Google's own numbers here. Store installs and cost per install from our own data are on the
   // Overview tab, where both platforms are added together.
-  const { account, totals, prev, daily, campaigns, installs } = loaded.data;
+  const { account, totals, prev, daily, campaigns, installs, networks, cities, assetGroups } = loaded.data;
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency, maximumFractionDigits: 2 });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
 
@@ -100,13 +104,19 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
           {shortDate(range.from)} – {shortDate(range.to)}
           <span className="ml-2 text-sm font-normal text-muted-foreground">{range.days} days</span>
         </h2>
-        <StoreRangeFilter range={range} basePath={routes.ads} params={{ platform: "google" }} keys={ADS_RANGE_KEYS} labels={ADS_RANGE_LABELS} />
+        <StoreRangeFilter
+          range={range}
+          basePath={routes.ads}
+          params={report ? { platform: "google", report } : { platform: "google" }}
+          keys={ADS_RANGE_KEYS}
+          labels={ADS_RANGE_LABELS}
+        />
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
         Everything on this page is Google’s own numbers, read from Google Ads every hour, in India time. App installs are the
         installs of our app Google credits to these ads (Google can split one install between ads, so it may show decimals).
-        Store installs and cost per install from our own data are on the Overview tab.
+        Meta and Google together are on the Overview tab.
       </p>
 
       <Section title="From Google Ads">
@@ -176,56 +186,6 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Campaigns</CardTitle>
-          <CardDescription>Campaigns that ran in these dates, most spent first</CardDescription>
-        </CardHeader>
-        <CardContent className="px-0">
-          {campaigns.length ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-6">Campaign</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead className="text-right">Spent</TableHead>
-                  <TableHead className="text-right">Impressions</TableHead>
-                  <TableHead className="text-right">Clicks</TableHead>
-                  <TableHead className="text-right">CTR</TableHead>
-                  <TableHead className="pr-6 text-right">Avg. CPC</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {campaigns.map((c) => (
-                  <TableRow key={c.id}>
-                    <TableCell className="max-w-72 pl-6">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-medium" title={c.name}>
-                          {c.name}
-                        </span>
-                        {c.status && c.status !== "ENABLED" && (
-                          <Badge variant="outline" className="shrink-0">
-                            {titleCase(c.status)}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{CHANNEL_LABELS[c.channel] ?? titleCase(c.channel || "—")}</TableCell>
-                    <TableCell className="text-right tabular-nums">{money.format(c.cost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(c.clicks)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{pct(ratio(c.clicks, c.impressions))}</TableCell>
-                    <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.clicks))}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : (
-            <p className="py-10 text-center text-sm text-muted-foreground">No campaigns ran in these dates</p>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
           <CardTitle>Day by day</CardTitle>
           <CardDescription>Newest first, as Google reports each day.</CardDescription>
         </CardHeader>
@@ -256,7 +216,193 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
           </Table>
         </CardContent>
       </Card>
+
+      <GoogleReports range={range} report={report} money={money} data={{ campaigns, networks, cities, assetGroups }} totalCost={totals.cost} />
     </div>
+  );
+}
+
+/** The extra reports, one at a time, picked with ?report= like the Meta page's. */
+export const GOOGLE_REPORTS = {
+  campaigns: "Campaigns",
+  networks: "Where the ads ran",
+  cities: "Cities",
+  assets: "Asset groups",
+} as const;
+
+export type GoogleAdsReportKey = keyof typeof GOOGLE_REPORTS;
+
+export function parseGoogleAdsReport(value: string | string[] | undefined): GoogleAdsReportKey | undefined {
+  if (typeof value === "string" && Object.hasOwn(GOOGLE_REPORTS, value)) return value as GoogleAdsReportKey;
+}
+
+const REPORT_NOTES: Record<GoogleAdsReportKey, string> = {
+  campaigns: "Campaigns that ran in these dates, most spent first.",
+  networks: "Spend and installs by Google network, most spent first.",
+  cities: "Where the people who saw the ads were, as Google matched them. Most spent first.",
+  assets: "Each group of ad creatives (images, videos, headlines) in Performance Max, most spent first.",
+};
+
+function GoogleReports({
+  range,
+  report,
+  money,
+  data,
+  totalCost,
+}: {
+  range: StoreRange;
+  report?: GoogleAdsReportKey;
+  money: Intl.NumberFormat;
+  data: Pick<GoogleAdsReport, "campaigns" | "networks" | "cities" | "assetGroups">;
+  totalCost: number;
+}) {
+  const query = new URLSearchParams({ platform: "google" });
+  if (range.key === "custom") {
+    query.set("from", range.from);
+    query.set("to", range.to);
+  } else {
+    query.set("range", range.key);
+  }
+  return (
+    <Card id="google-reports">
+      <CardHeader>
+        <CardTitle>More Google reports</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <nav aria-label="Google reports" className="flex flex-wrap gap-2">
+          {(Object.entries(GOOGLE_REPORTS) as [GoogleAdsReportKey, string][]).map(([key, label]) => (
+            <Button
+              key={key}
+              size="sm"
+              variant={key === report ? "secondary" : "outline"}
+              nativeButton={false}
+              aria-current={key === report ? "page" : undefined}
+              render={<Link href={`${routes.ads}?${query}&report=${key}`} prefetch={false} scroll={false} />}
+            >
+              {label}
+            </Button>
+          ))}
+        </nav>
+        {report && (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">{REPORT_NOTES[report]}</p>
+            <div className="max-h-[28rem] overflow-y-auto rounded-lg border">
+              {report === "campaigns" ? (
+                <CampaignsTable campaigns={data.campaigns} money={money} />
+              ) : (
+                <BreakdownTable
+                  nameLabel={report === "networks" ? "Network" : report === "cities" ? "City" : "Asset group"}
+                  rows={report === "networks" ? data.networks : report === "cities" ? data.cities : data.assetGroups}
+                  totalCost={totalCost}
+                  money={money}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function CampaignsTable({ campaigns, money }: { campaigns: GoogleAdsReport["campaigns"]; money: Intl.NumberFormat }) {
+  if (!campaigns.length) return <p className="py-10 text-center text-sm text-muted-foreground">No campaigns ran in these dates</p>;
+  const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="pl-6">Campaign</TableHead>
+          <TableHead>Type</TableHead>
+          <TableHead className="text-right">Spent</TableHead>
+          <TableHead className="text-right">Impressions</TableHead>
+          <TableHead className="text-right">Clicks</TableHead>
+          <TableHead className="text-right">CTR</TableHead>
+          <TableHead className="pr-6 text-right">Avg. CPC</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {campaigns.map((c) => (
+          <TableRow key={c.id}>
+            <TableCell className="max-w-72 pl-6">
+              <div className="flex items-center gap-2">
+                <span className="truncate font-medium" title={c.name}>
+                  {c.name}
+                </span>
+                {c.status && c.status !== "ENABLED" && (
+                  <Badge variant="outline" className="shrink-0">
+                    {titleCase(c.status)}
+                  </Badge>
+                )}
+              </div>
+            </TableCell>
+            <TableCell className="text-muted-foreground">{CHANNEL_LABELS[c.channel] ?? titleCase(c.channel || "—")}</TableCell>
+            <TableCell className="text-right tabular-nums">{money.format(c.cost)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatNumber(c.clicks)}</TableCell>
+            <TableCell className="text-right tabular-nums">{pct(ratio(c.clicks, c.impressions))}</TableCell>
+            <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.clicks))}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** One breakdown (network, city, asset group) of Google's numbers. */
+function BreakdownTable({
+  nameLabel,
+  rows,
+  totalCost,
+  money,
+}: {
+  nameLabel: string;
+  rows: GoogleBreakdown[];
+  totalCost: number;
+  money: Intl.NumberFormat;
+}) {
+  if (!rows.length) return <p className="py-10 text-center text-sm text-muted-foreground">No data for these dates</p>;
+  const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="pl-6">{nameLabel}</TableHead>
+          <TableHead className="text-right">Spent</TableHead>
+          <TableHead className="text-right">Share</TableHead>
+          <TableHead className="text-right">Impressions</TableHead>
+          <TableHead className="text-right">Clicks</TableHead>
+          <TableHead className="text-right">CTR</TableHead>
+          <TableHead className="text-right">App installs</TableHead>
+          <TableHead className="pr-6 text-right">Cost per install</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((r) => (
+          <TableRow key={r.key || r.name}>
+            <TableCell className="max-w-72 pl-6">
+              <div className="flex items-center gap-2">
+                <span className="truncate font-medium" title={r.name}>
+                  {r.name}
+                </span>
+                {r.status && r.status !== "ENABLED" && (
+                  <Badge variant="outline" className="shrink-0">
+                    {titleCase(r.status)}
+                  </Badge>
+                )}
+              </div>
+            </TableCell>
+            <TableCell className="text-right tabular-nums">{money.format(r.cost)}</TableCell>
+            <TableCell className="text-right tabular-nums">{pct(ratio(r.cost, totalCost))}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatNumber(r.impressions)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatNumber(r.clicks)}</TableCell>
+            <TableCell className="text-right tabular-nums">{pct(ratio(r.clicks, r.impressions))}</TableCell>
+            <TableCell className="text-right tabular-nums">{conv.format(r.installs)}</TableCell>
+            <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(r.cost, r.installs))}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 

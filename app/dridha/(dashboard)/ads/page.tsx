@@ -3,7 +3,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { connection } from "next/server";
 import { AdsOverview, AdsOverviewSkeleton } from "@/components/ads/ads-overview";
-import { GoogleAdsDashboard, GoogleAdsDashboardSkeleton } from "@/components/ads/google-ads-dashboard";
+import { GoogleAdsDashboard, GoogleAdsDashboardSkeleton, parseGoogleAdsReport } from "@/components/ads/google-ads-dashboard";
 import { MetaAdsDashboard, MetaAdsDashboardSkeleton } from "@/components/ads/meta-ads-dashboard";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -36,7 +36,8 @@ async function AdsView({ searchParams }: Pick<PageProps<"/dridha/ads">, "searchP
   const params = await searchParams;
   const platform = platforms.find((p) => p.key === params.platform)?.key ?? "meta";
   // The ad accounts report in India time, so "today" is India's date.
-  const range = parseStoreRange(params, indiaToday(), ADS_RANGE_OPTIONS);
+  // Old links say range=current; it's the same dates as "all" now (Jan 1 to yesterday).
+  const range = parseStoreRange(params.range === "current" ? { ...params, range: "all" } : params, indiaToday(), ADS_RANGE_OPTIONS);
   // Installs come from the store reports: copy new ones after this response if they're stale.
   syncStaleStoresLater((await headers()).get("x-vercel-oidc-token"));
 
@@ -71,7 +72,7 @@ async function AdsView({ searchParams }: Pick<PageProps<"/dridha/ads">, "searchP
         </Suspense>
       ) : platform === "google" ? (
         <Suspense key="google" fallback={<GoogleAdsDashboardSkeleton />}>
-          <GoogleAdsDashboard range={range} />
+          <GoogleAdsDashboard range={range} report={parseGoogleAdsReport(params.report)} />
         </Suspense>
       ) : (
         <Suspense key="meta" fallback={<MetaAdsDashboardSkeleton />}>

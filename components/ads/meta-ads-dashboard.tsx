@@ -218,8 +218,8 @@ export async function MetaAdsDashboard({
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-        Everything on this page is Meta’s own numbers, saved by the daily sync (or Fetch now), in India time. Store installs
-        and cost per install are on the Overview tab.
+        Everything on this page is Meta’s own numbers, saved by the daily sync (or Fetch now), in India time. Meta and
+        Google together are on the Overview tab.
       </p>
 
       <Section title="From Meta">
