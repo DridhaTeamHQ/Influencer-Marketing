@@ -143,6 +143,13 @@ export function createMetaAdsClient(accountId: string, token: string) {
         time_range: JSON.stringify({ since: dates.from, until: dates.to }),
       });
     },
+    /** A campaign's objective, e.g. OUTCOME_APP_PROMOTION or OUTCOME_TRAFFIC; it never changes once set. */
+    async objective(campaignId: string) {
+      if (!/^\d+$/.test(campaignId)) throw new Error("Meta Ads: unexpected campaign ID.");
+      const url = new URL(`${GRAPH}/${VERSION}/${campaignId}`);
+      url.searchParams.set("fields", "objective");
+      return (await request<{ objective?: string }>(url)).objective ?? "";
+    },
     exact(ranges: MetaAdsDates[], level: "account" | "campaign") {
       return insights({
         level,

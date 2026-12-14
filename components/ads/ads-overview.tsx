@@ -58,7 +58,10 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
   const { totals, prev, included, counted } = o;
   const names = included.map((p) => p.label).join(" + ") || "No platform";
   const notes = platformNotes(o.platforms, range);
-  const countedDays = o.days.filter((d) => d.spend !== null && d.installs !== null);
+  const countedDays = o.days.filter((d) => d.installSpend !== null && d.installs !== null);
+  // Spend on campaigns that don't count installs (Meta Traffic), left out of cost per install.
+  const leftOut = included.flatMap((p) => p.leftOut);
+  const leftOutSpend = leftOut.reduce((s, c) => s + c.spend, 0);
   const countedBy = (key: "metaInstalls" | "googleInstalls") => countedDays.reduce((s, d) => s + (d[key] ?? 0), 0);
   const metaOn = included.some((p) => p.key === "meta");
   const googleOn = included.some((p) => p.key === "google");
@@ -91,7 +94,8 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
         Every number here comes straight from Meta and Google, added together. Installs are each platform’s own count: the installs
         it can link to its own ads (Meta’s “App installs”, Google’s installs of our app). So the total can differ from what the
-        stores show.
+        stores show. Cost per install only counts spend on campaigns that count installs: Meta counts installs for its App-install
+        campaigns only, so spend on its other campaigns (like Traffic) stays in total spend but not in cost per install.
       </p>
 
       <Section title="Spend">
@@ -122,7 +126,9 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
           value={money(counted.costPerInstall)}
           hint={
             counted.through
-              ? `${inr.format(counted.spend)} spent ÷ ${installs(counted.installs)} installs, up to ${shortDate(counted.through)}`
+              ? `${inr.format(counted.spend)} on install campaigns ÷ ${installs(counted.installs)} installs, up to ${shortDate(counted.through)}${
+                  leftOutSpend > 0 ? `. Leaves out ${inr.format(leftOutSpend)} on ${leftOut.map((c) => `“${c.name}”`).join(", ")}` : ""
+                }`
               : "No install counts for these days yet"
           }
         />
@@ -283,7 +289,8 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
         <CardHeader>
           <CardTitle>Day by day</CardTitle>
           <CardDescription>
-            Newest first, from the first day with spend or installs. “—” means that platform has no numbers for the day yet.
+            Newest first, from the first day with spend or installs. “—” means that platform has no numbers for the day yet. Cost
+            per install divides only the spend on campaigns that count installs, so it leaves out Meta Traffic spend.
           </CardDescription>
         </CardHeader>
         <CardContent className="max-h-[32rem] overflow-y-auto px-0">
@@ -311,7 +318,7 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
                     {metaOn && <Num value={installs(d.metaInstalls)} muted={d.metaInstalls === null} />}
                     {googleOn && <Num value={installs(d.googleInstalls)} muted={d.googleInstalls === null} />}
                     <Num value={installs(d.installs)} muted={d.installs === null} />
-                    <Num value={money(ratio(d.spend, d.installs))} muted={d.spend === null || !d.installs} last />
+                    <Num value={money(ratio(d.installSpend, d.installs))} muted={d.installSpend === null || !d.installs} last />
                   </TableRow>
                 ))}
               </TableBody>
@@ -332,6 +339,9 @@ function platformNotes(platforms: PlatformSummary[], range: StoreRange) {
     if (p.missing) notes.push(`${p.label} isn’t in these totals: ${p.missing}.`);
     else {
       if (p.stale) notes.push(`Showing saved ${p.label} numbers from ${p.updatedAt ? timeAgo(p.updatedAt) : "earlier"}: the latest read didn’t work.`);
+      if (p.unknownCampaigns) {
+        notes.push(`Couldn’t read the type of ${p.unknownCampaigns} ${p.label} campaign(s) yet, so their spend still counts in cost per install.`);
+      }
       if (p.through && p.through < range.to) {
         notes.push(`${p.label} is saved up to ${shortDate(p.through)}, so later days have no total or cost per install until it syncs.`);
       }
