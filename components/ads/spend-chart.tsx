@@ -16,19 +16,33 @@ export type SpendDay = { date: string; spend: number; [result: string]: string |
 
 /** Line colours in order; the spend bars use --chart-1. */
 const LINE_COLORS = ["var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
+/** Colours of stacked spend bars, one per platform. */
+const BAR_COLORS = ["var(--chart-1)", "var(--chart-5)"];
 
 /**
  * Spend per day (bars, left axis) and what it brought (one line per result, right axis), e.g. Google
- * Play and App Store installs as separate lines. Used by the Meta Ads and Google Ads pages.
+ * Play and App Store installs as separate lines. Used by the Meta Ads, Google Ads and Overview pages.
+ * `bars` splits the spend into stacked bars (one per platform), read from those keys instead of `spend`.
  */
-export function SpendChart({ data, currency, lines }: { data: SpendDay[]; currency: string; lines: ResultLine[] }) {
+export function SpendChart({
+  data,
+  currency,
+  lines,
+  bars = [{ key: "spend", label: "Spend" }],
+}: {
+  data: SpendDay[];
+  currency: string;
+  lines: ResultLine[];
+  bars?: ResultLine[];
+}) {
   const config: ChartConfig = {
-    spend: { label: "Spend", color: "var(--chart-1)" },
+    ...Object.fromEntries(bars.map((bar, i) => [bar.key, { label: bar.label, color: BAR_COLORS[i % BAR_COLORS.length] }])),
     ...Object.fromEntries(lines.map((line, i) => [line.key, { label: line.label, color: LINE_COLORS[i % LINE_COLORS.length] }])),
   };
+  const isMoney = new Set(bars.map((bar) => bar.key));
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 0 });
   // Only the stretch with activity: a long range with a few weeks of ads would squash them to slivers.
-  const active = (d: SpendDay) => d.spend > 0 || lines.some((line) => Number(d[line.key] ?? 0) > 0);
+  const active = (d: SpendDay) => [...bars, ...lines].some((series) => Number(d[series.key] ?? 0) > 0);
   const first = data.findIndex(active);
   const last = data.findLastIndex(active);
   const shown = first === -1 ? data : data.slice(first, last + 1);
@@ -55,7 +69,7 @@ export function SpendChart({ data, currency, lines }: { data: SpendDay[]; curren
                   <div className="flex w-full items-center justify-between gap-4">
                     <span className="text-muted-foreground">{config[String(name)]?.label ?? name}</span>
                     <span className="font-mono font-medium tabular-nums">
-                      {name === "spend" ? money.format(Number(value)) : Number(value).toLocaleString("en")}
+                      {isMoney.has(String(name)) ? money.format(Number(value)) : Number(value).toLocaleString("en", { maximumFractionDigits: 1 })}
                     </span>
                   </div>
                 )}
@@ -63,7 +77,17 @@ export function SpendChart({ data, currency, lines }: { data: SpendDay[]; curren
             }
           />
           <ChartLegend content={<ChartLegendContent />} />
-          <Bar yAxisId="spend" dataKey="spend" fill="var(--color-spend)" radius={[4, 4, 0, 0]} maxBarSize={20} />
+          {bars.map((bar, i) => (
+            <Bar
+              key={bar.key}
+              yAxisId="spend"
+              dataKey={bar.key}
+              stackId="spend"
+              fill={`var(--color-${bar.key})`}
+              radius={i === bars.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+              maxBarSize={20}
+            />
+          ))}
           {lines.map((line) => (
             <Line
               key={line.key}

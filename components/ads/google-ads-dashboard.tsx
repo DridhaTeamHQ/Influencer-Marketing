@@ -5,8 +5,6 @@ import {
   GaugeIcon,
   MousePointerClickIcon,
   PercentIcon,
-  SmartphoneIcon,
-  TargetIcon,
   WalletIcon,
 } from "lucide-react";
 import { SpendChart } from "@/components/ads/spend-chart";
@@ -18,14 +16,10 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { LinkResults } from "@/lib/ads/link-results";
 import {
   CHANNEL_LABELS,
   CUSTOMER_STATUS,
   GOOGLE_ADS_SCOPE,
-  GOOGLE_LINK_CODE,
-  INSTALL_CATEGORY,
-  getGoogleResults,
   googleAdsMissingEnv,
   loadGoogleAds,
   type GoogleTotals,
@@ -37,7 +31,7 @@ import { ADS_RANGE_KEYS, ADS_RANGE_LABELS, type StoreRange } from "@/lib/stores/
 import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Google Ads";
-const DESCRIPTION = "Spend and results of our Google ads (Search, YouTube, App and more), next to the clicks and installs they brought.";
+const DESCRIPTION = "What our Google ads (Search, YouTube, App and more) spent and did, as Google reports it.";
 
 const shortDate = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -75,34 +69,16 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
   if (missing.length) return <SetupNeeded missing={missing} />;
 
   let loaded: Awaited<ReturnType<typeof loadGoogleAds>>;
-  let results: LinkResults | null;
   try {
-    [loaded, results] = await Promise.all([loadGoogleAds(range), getGoogleResults(range)]);
+    loaded = await loadGoogleAds(range);
   } catch (e) {
     return <SetupNeeded error={errorMessage(e)} />;
   }
-  const { account, totals, prev, daily, campaigns, actions } = loaded.data;
+  // Only Google's own numbers here. Store installs and cost per install from our own data are on the
+  // Overview tab, where both platforms are added together.
+  const { account, totals, prev, daily, campaigns, installs } = loaded.data;
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency, maximumFractionDigits: 2 });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
-
-  const installActions = actions.filter((a) => a.category === INSTALL_CATEGORY);
-  const googleInstalls = installActions.reduce((s, a) => s + a.conversions, 0);
-
-  // Our /r/google link, per day, next to Google's numbers.
-  // Both sides have `clicks`, so ours is kept apart as `linkClicks`.
-  const days = daily.map((d, i) => {
-    const ours = results?.daily[i];
-    return { ...d, linkClicks: ours?.clicks ?? 0, androidClicks: ours?.androidClicks ?? 0, iosClicks: ours?.iosClicks ?? 0, installs: ours?.installs ?? null };
-  });
-  const ourClicks = days.reduce((s, d) => s + d.linkClicks, 0);
-  const androidClicks = days.reduce((s, d) => s + d.androidClicks, 0);
-  const iosClicks = days.reduce((s, d) => s + d.iosClicks, 0);
-  const withInstalls = days.filter((d) => d.installs !== null);
-  const playInstalls = withInstalls.reduce((s, d) => s + (d.installs ?? 0), 0);
-  const androidClicksWithInstalls = withInstalls.reduce((s, d) => s + d.androidClicks, 0);
-  const installsThrough = withInstalls.at(-1)?.date;
-  // "Current" runs past Google Play's latest day, so install numbers would mislead there.
-  const showInstalls = range.key !== "current";
 
   return (
     <div className="space-y-6">
@@ -128,10 +104,9 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-        Spend, impressions, clicks and conversions come from Google Ads, in the account’s time zone
-        {account.timezone ? ` (${account.timezone})` : ""}, read again every hour; Google itself can be up to 3 hours behind.
-        Conversions are what the account counts as conversions (for App campaigns, usually installs). Clicks below are counted by our
-        /r/{GOOGLE_LINK_CODE} link, for ads that open a web link; App campaigns go straight to Google Play and only show in Google’s numbers.
+        Everything on this page is Google’s own numbers, read from Google Ads every hour, in India time. App installs are the
+        installs of our app Google credits to these ads (Google can split one install between ads, so it may show decimals).
+        Store installs and cost per install from our own data are on the Overview tab.
       </p>
 
       <Section title="From Google Ads">
@@ -165,73 +140,33 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
           hint="Cost per 1,000 impressions"
         />
         <StatCard
-          icon={<TargetIcon />}
-          accent="signups"
-          label="Conversions"
-          value={conv.format(totals.conversions)}
-          change={change(totals.conversions, prev.conversions)}
-          hint={installActions.length ? `${conv.format(googleInstalls)} of them app installs` : "As counted in Google Ads"}
+          icon={<DownloadIcon />}
+          accent="android"
+          label="App installs (Google’s count)"
+          value={conv.format(installs.total)}
+          hint="Installs of our app Google credits to these ads, goal or not"
         />
         <StatCard
           icon={<WalletIcon />}
-          label="Cost per conversion"
+          accent="signups"
+          label="Cost per install (Google’s count)"
           invert
-          value={fmtMoney(ratio(totals.cost, totals.conversions))}
-          change={change(ratio(totals.cost, totals.conversions), ratio(prev.cost, prev.conversions))}
-          hint="Spend ÷ conversions"
+          value={fmtMoney(ratio(totals.cost, installs.total))}
+          hint="Spend ÷ Google’s install count"
         />
       </Section>
 
-      {results ? (
-        <Section title={`What /r/${GOOGLE_LINK_CODE} brought`}>
-          <StatCard
-            icon={<MousePointerClickIcon />}
-            accent="ios"
-            label={`Clicks on /r/${GOOGLE_LINK_CODE}`}
-            value={formatNumber(ourClicks)}
-            hint={`${formatNumber(androidClicks)} Android · ${formatNumber(iosClicks)} iOS · counted by us, bots left out`}
-          />
-          {showInstalls && (
-            <>
-              <StatCard
-                icon={<DownloadIcon />}
-                accent="android"
-                label="Android installs"
-                value={installsThrough ? formatNumber(playInstalls) : "—"}
-                hint={
-                  installsThrough
-                    ? `utm_source “${results.playSource || "—"}”, up to ${shortDate(installsThrough)} (latest Google Play data)`
-                    : "No Google Play data for these days yet"
-                }
-              />
-              <StatCard
-                icon={<SmartphoneIcon />}
-                label="Click → install"
-                value={pct(ratio(playInstalls, androidClicksWithInstalls))}
-                hint="Android installs ÷ Android clicks, same days"
-              />
-            </>
-          )}
-        </Section>
-      ) : (
-        <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-          No /r/{GOOGLE_LINK_CODE} link yet. Only needed for ads that open a web link (Search, Display, YouTube): add an
-          influencer with the link name “{GOOGLE_LINK_CODE}” and use that link as the ad’s final URL to see its clicks and
-          installs here. App campaigns don’t need it.
-        </p>
-      )}
-
       <Card>
         <CardHeader>
-          <CardTitle>Spend and conversions</CardTitle>
-          <CardDescription>Spend per day, and Google Ads conversions credited to that day’s ad clicks</CardDescription>
+          <CardTitle>Spend and installs</CardTitle>
+          <CardDescription>Spend per day, and the app installs Google credits to that day’s ads</CardDescription>
         </CardHeader>
         <CardContent>
           {totals.cost > 0 ? (
             <SpendChart
-              data={days.map((d) => ({ date: d.date, spend: d.cost, conversions: d.conversions }))}
+              data={daily.map((d) => ({ date: d.date, spend: d.cost, installs: d.installs }))}
               currency={account.currency}
-              lines={[{ key: "conversions", label: "Conversions" }]}
+              lines={[{ key: "installs", label: "App installs (Google’s count)" }]}
             />
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">No spend in these dates</p>
@@ -255,9 +190,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
                   <TableHead className="text-right">Impressions</TableHead>
                   <TableHead className="text-right">Clicks</TableHead>
                   <TableHead className="text-right">CTR</TableHead>
-                  <TableHead className="text-right">Avg. CPC</TableHead>
-                  <TableHead className="text-right">Conversions</TableHead>
-                  <TableHead className="pr-6 text-right">Cost / conv.</TableHead>
+                  <TableHead className="pr-6 text-right">Avg. CPC</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -280,9 +213,7 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
                     <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatNumber(c.clicks)}</TableCell>
                     <TableCell className="text-right tabular-nums">{pct(ratio(c.clicks, c.impressions))}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtMoney(ratio(c.cost, c.clicks))}</TableCell>
-                    <TableCell className="text-right tabular-nums">{conv.format(c.conversions)}</TableCell>
-                    <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.conversions))}</TableCell>
+                    <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.clicks))}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -293,49 +224,10 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
         </CardContent>
       </Card>
 
-      {actions.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Conversions by action</CardTitle>
-            <CardDescription>
-              What the conversions were. “All conversions” also counts actions not set as a goal in Google Ads.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="px-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-6">Action</TableHead>
-                  <TableHead>Category</TableHead>
-                  <TableHead className="text-right">Conversions</TableHead>
-                  <TableHead className="pr-6 text-right">All conversions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {actions.map((a) => (
-                  <TableRow key={`${a.name}:${a.category}`}>
-                    <TableCell className="max-w-72 truncate pl-6 font-medium" title={a.name}>
-                      {a.name}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {a.category === INSTALL_CATEGORY ? "App install" : titleCase(a.category || "—")}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{conv.format(a.conversions)}</TableCell>
-                    <TableCell className="pr-6 text-right tabular-nums">{conv.format(a.allConversions)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-
       <Card>
         <CardHeader>
           <CardTitle>Day by day</CardTitle>
-          <CardDescription>
-            Newest first.{results ? " Android installs show “—” until Google Play has that day." : ""}
-          </CardDescription>
+          <CardDescription>Newest first, as Google reports each day.</CardDescription>
         </CardHeader>
         <CardContent className="max-h-[28rem] overflow-y-auto px-0">
           <Table>
@@ -344,34 +236,20 @@ export async function GoogleAdsDashboard({ range }: { range: StoreRange }) {
                 <TableHead className="pl-6">Day</TableHead>
                 <TableHead className="text-right">Spent</TableHead>
                 <TableHead className="text-right">Impressions</TableHead>
-                <TableHead className="text-right">Clicks (Google)</TableHead>
-                <TableHead className={results ? "text-right" : "pr-6 text-right"}>Conversions</TableHead>
-                {results && (
-                  <>
-                    <TableHead className="text-right">Clicks (ours)</TableHead>
-                    <TableHead className="pr-6 text-right">Android installs</TableHead>
-                  </>
-                )}
+                <TableHead className="text-right">Clicks</TableHead>
+                <TableHead className="text-right">CTR</TableHead>
+                <TableHead className="pr-6 text-right">App installs</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {[...days].reverse().map((d) => (
+              {[...daily].reverse().map((d) => (
                 <TableRow key={d.date}>
                   <TableCell className="pl-6">{shortDate(d.date)}</TableCell>
                   <TableCell className="text-right tabular-nums">{money.format(d.cost)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatNumber(d.impressions)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatNumber(d.clicks)}</TableCell>
-                  <TableCell className={results ? "text-right tabular-nums" : "pr-6 text-right tabular-nums"}>
-                    {conv.format(d.conversions)}
-                  </TableCell>
-                  {results && (
-                    <>
-                      <TableCell className="text-right tabular-nums">{formatNumber(d.linkClicks)}</TableCell>
-                      <TableCell className="pr-6 text-right tabular-nums">
-                        {d.installs === null ? "—" : formatNumber(d.installs)}
-                      </TableCell>
-                    </>
-                  )}
+                  <TableCell className="text-right tabular-nums">{pct(ratio(d.clicks, d.impressions))}</TableCell>
+                  <TableCell className="pr-6 text-right tabular-nums">{conv.format(d.installs)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

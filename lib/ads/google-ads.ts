@@ -12,7 +12,7 @@ import { cached, ADS_TTL } from "@/lib/cache";
  * (GOOGLE_OAUTH_CLIENT_ID / _SECRET), so in that Cloud project:
  * - APIs & Services → enable "Google Ads API". That gives Test access (test accounts only).
  * - console.cloud.google.com/google/ads-apis/overview → Upgrade access level → Apply for Explorer.
- *   Explorer reads real accounts, 2,880 operations a day; one read of this page is about 7.
+ *   Explorer reads real accounts, 2,880 operations a day; one read of a date range is 8.
  * - A refresh token for a Google login that can see the ad account, with the scope
  *   https://www.googleapis.com/auth/adwords (made once in the OAuth Playground): GOOGLE_ADS_REFRESH_TOKEN.
  * - GOOGLE_ADS_CUSTOMER_ID: the ad account's ID (123-456-7890, top right in Google Ads).
@@ -79,7 +79,8 @@ function errorText(body: ApiError, status: number) {
 type Row = {
   customer?: { descriptiveName?: string; currencyCode?: string; timeZone?: string; status?: string };
   campaign?: { id?: string; name?: string; status?: string; advertisingChannelType?: string };
-  segments?: { date?: string; conversionActionName?: string; conversionActionCategory?: string };
+  conversionAction?: { resourceName?: string; type?: string };
+  segments?: { date?: string; conversionAction?: string; conversionActionName?: string; conversionActionCategory?: string };
   metrics?: Partial<Record<"costMicros" | "impressions" | "clicks" | "conversions" | "conversionsValue" | "allConversions", string | number>>;
 };
 
@@ -111,9 +112,22 @@ const during = (from: string, to: string) => `segments.date BETWEEN '${from}' AN
 
 /** Cost in the account's currency (Google sends millionths). */
 export type GoogleTotals = { cost: number; impressions: number; clicks: number; conversions: number; conversionsValue: number };
-export type GoogleDay = GoogleTotals & { date: string };
+export type GoogleDay = GoogleTotals & {
+  date: string;
+  /** Installs of our app Google credits to its ads that day (all conversions, so goal or not). */
+  installs: number;
+  /** The part from App campaigns, which open Google Play directly instead of a tracked link. */
+  appCampaignInstalls: number;
+};
 export type GoogleCampaign = GoogleTotals & { id: string; name: string; status: string; channel: string };
-export type GoogleConversionAction = { name: string; category: string; conversions: number; allConversions: number };
+export type GoogleConversionAction = {
+  name: string;
+  category: string;
+  /** Installs of our own app (not Google's "installs of all other apps" action). */
+  appInstall: boolean;
+  conversions: number;
+  allConversions: number;
+};
 
 export type GoogleAdsReport = {
   account: { name: string; currency: string; timezone: string; status: string };
@@ -123,6 +137,8 @@ export type GoogleAdsReport = {
   campaigns: GoogleCampaign[];
   /** Conversions per conversion action (installs, sign-ups...), most first. */
   actions: GoogleConversionAction[];
+  /** Installs of our app Google credits to its ads in these dates; see GoogleDay. */
+  installs: { total: number; appCampaigns: number };
 };
 
 const ZERO: GoogleTotals = { cost: 0, impressions: 0, clicks: 0, conversions: 0, conversionsValue: 0 };
@@ -169,11 +185,16 @@ export const CHANNEL_LABELS: Record<string, string> = {
 
 /** conversion_action_category for app installs. */
 export const INSTALL_CATEGORY = "DOWNLOAD";
+/** A built-in DOWNLOAD action that counts installs of other people's apps, not ours. */
+const OTHER_APPS_TYPE = "ANDROID_INSTALLS_ALL_OTHER_APPS";
+/** advertising_channel_type of App campaigns: they send people straight to the store. */
+export const APP_CHANNEL = "MULTI_CHANNEL";
+
 
 async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
   const token = await accessToken();
   const now = during(range.from, range.to);
-  const [customer, total, prevTotal, days, campaigns, actions] = await Promise.all([
+  const [customer, total, prevTotal, days, campaigns, actions, actionTypes, installRows] = await Promise.all([
     search(token, "SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, customer.status FROM customer"),
     search(token, `SELECT ${METRICS} FROM customer WHERE ${now}`),
     search(token, `SELECT ${METRICS} FROM customer WHERE ${during(range.prevFrom, range.prevTo)}`),
@@ -184,16 +205,39 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
     ),
     search(
       token,
-      `SELECT segments.conversion_action_name, segments.conversion_action_category, metrics.conversions, metrics.all_conversions FROM customer WHERE ${now}`,
+      `SELECT segments.conversion_action, segments.conversion_action_name, segments.conversion_action_category, metrics.conversions, metrics.all_conversions FROM customer WHERE ${now}`,
+    ),
+    search(token, "SELECT conversion_action.resource_name, conversion_action.type FROM conversion_action"),
+    search(
+      token,
+      `SELECT segments.date, segments.conversion_action, segments.conversion_action_category, campaign.advertising_channel_type, metrics.all_conversions FROM campaign WHERE ${now} AND segments.conversion_action_category = '${INSTALL_CATEGORY}'`,
     ),
   ]);
 
-  const c = customer[0]?.customer ?? {};
-  const byDay = new Map<string, Row[]>();
-  for (const row of days) {
+  // Installs of our app: DOWNLOAD actions, except Google's built-in one for other apps.
+  const typeOf = new Map(actionTypes.map((r) => [r.conversionAction?.resourceName, r.conversionAction?.type]));
+  const isOurInstall = (r: Row) =>
+    r.segments?.conversionActionCategory === INSTALL_CATEGORY && typeOf.get(r.segments?.conversionAction) !== OTHER_APPS_TYPE;
+  const installsByDay = new Map<string, { installs: number; appCampaignInstalls: number }>();
+  for (const row of installRows) {
     const date = row.segments?.date;
-    if (date) byDay.set(date, [...(byDay.get(date) ?? []), row]);
+    if (!date || !isOurInstall(row)) continue;
+    const day = installsByDay.get(date) ?? { installs: 0, appCampaignInstalls: 0 };
+    const n = num(row.metrics?.allConversions);
+    day.installs += n;
+    if (row.campaign?.advertisingChannelType === APP_CHANNEL) day.appCampaignInstalls += n;
+    installsByDay.set(date, day);
   }
+  const totalsByDay = byDayOf(days);
+  const daily = rangeDays(range).map((date) => ({
+    date,
+    ...sum(totalsByDay.get(date) ?? []),
+    installs: installsByDay.get(date)?.installs ?? 0,
+    appCampaignInstalls: installsByDay.get(date)?.appCampaignInstalls ?? 0,
+  }));
+
+  const c = customer[0]?.customer ?? {};
+
 
   return {
     account: {
@@ -204,7 +248,7 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
     },
     totals: sum(total),
     prev: sum(prevTotal),
-    daily: rangeDays(range).map((date) => ({ date, ...sum(byDay.get(date) ?? []) })),
+    daily,
     campaigns: campaigns
       .map((r) => ({
         id: r.campaign?.id ?? "",
@@ -218,17 +262,35 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
       .map((r) => ({
         name: r.segments?.conversionActionName || "(unnamed action)",
         category: r.segments?.conversionActionCategory ?? "",
+        appInstall: isOurInstall(r),
         conversions: num(r.metrics?.conversions),
         allConversions: num(r.metrics?.allConversions),
       }))
       .filter((a) => a.conversions || a.allConversions)
       .sort((a, b) => b.conversions - a.conversions || b.allConversions - a.allConversions),
+    installs: {
+      total: daily.reduce((s, d) => s + d.installs, 0),
+      appCampaigns: daily.reduce((s, d) => s + d.appCampaignInstalls, 0),
+    },
   };
 }
 
-/** The saved copy for this range, read from Google first when it's over an hour old. */
+/** Rows of a `segments.date` query, by day. */
+function byDayOf(rows: Row[]) {
+  const byDay = new Map<string, Row[]>();
+  for (const row of rows) {
+    const date = row.segments?.date;
+    if (date) byDay.set(date, [...(byDay.get(date) ?? []), row]);
+  }
+  return byDay;
+}
+
+/**
+ * The saved copy for this range, read from Google first when it's over an hour old. The "v3" keys
+ * hold the install fields; copies saved before them are never read.
+ */
 const readLoadGoogleAds = (range: StoreRange) =>
-  snapshot(GOOGLE_ADS_PLATFORM, `google-ads:${range.from}:${range.to}`, () => readGoogleAds(range), { maxAgeMs: MAX_AGE });
+  snapshot(GOOGLE_ADS_PLATFORM, `google-ads:v3:${range.from}:${range.to}`, () => readGoogleAds(range), { maxAgeMs: MAX_AGE });
 
 /**
  * The tracked link for Google ads that open a web link (Search, Display, Video): /r/google.
@@ -239,4 +301,4 @@ export const GOOGLE_LINK_CODE = "google";
 export const getGoogleResults = (range: StoreRange) => getLinkResults(GOOGLE_LINK_CODE, range);
 
 // Cached in Redis; see lib/cache.ts.
-export const loadGoogleAds = cached("google-ads:loadGoogleAds", readLoadGoogleAds, { tags: ["ads"], ttl: ADS_TTL });
+export const loadGoogleAds = cached("google-ads:loadGoogleAds:v3", readLoadGoogleAds, { tags: ["ads"], ttl: ADS_TTL });

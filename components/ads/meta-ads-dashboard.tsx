@@ -10,13 +10,11 @@ import {
   UsersIcon,
   WalletIcon,
 } from "lucide-react";
-import { AppleInstallsCard } from "@/components/ads/apple-installs-card";
 import { MetaAdsReports } from "@/components/ads/meta-ads-reports";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { FetchNowButton } from "@/components/social/fetch-now-button";
-import { NotesInfo } from "@/components/stores/accuracy-badge";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -38,16 +36,12 @@ import {
 } from "@/components/ui/table";
 import {
   ACCOUNT_STATUS,
-  META_LINK_CODE,
-  getMetaResults,
   loadMetaAds,
   type AdTotals,
   type MetaAdsReportKey,
-  type MetaResults,
 } from "@/lib/ads/meta-ads";
-import { adInstalls } from "@/lib/ads/installs";
+import { loadMetaInstallDays } from "@/lib/ads/overview";
 import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
-import { appStoreMissingEnv } from "@/lib/stores/app-store";
 import { percentChange } from "@/lib/analytics";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
@@ -56,7 +50,7 @@ import { errorMessage } from "@/lib/stores/shared";
 
 const TITLE = "Meta Ads";
 const DESCRIPTION =
-  "Spend and results of our Facebook and Instagram ads, next to the clicks and installs they brought.";
+  "What our Facebook and Instagram ads spent and did, as Meta reports it.";
 
 const shortDate = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en", {
@@ -105,12 +99,8 @@ export async function MetaAdsDashboard({
   if (missing.length) return <SetupNeeded missing={missing} />;
 
   let loaded: Awaited<ReturnType<typeof loadMetaAds>>;
-  let results: MetaResults | null;
   try {
-    [loaded, results] = await Promise.all([
-      loadMetaAds(range),
-      getMetaResults(range),
-    ]);
+    loaded = await loadMetaAds(range);
   } catch (e) {
     return <SetupNeeded error={errorMessage(e)} />;
   }
@@ -162,22 +152,12 @@ export async function MetaAdsDashboard({
   });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
 
-  // Store installs the ad link brought (Google Play by utm_source, App Store by campaign), next to
-  // Meta's spend. Spend stays Meta's own number; cost per install only uses days every counted store
-  // has published. Clicks on /r/meta come from everywhere the link is shared, so they're on the
-  // Overview tab (locked for now).
-  const appleConnected = appStoreMissingEnv().length === 0;
-  const ads = adInstalls(daily, results, { appleConnected });
-  const { appleOn, play, counted } = ads;
-  // Day by day and the chart show every day of the range, the newest too: a store that hasn't
-  // published a day yet shows "—" there, and that day has no cost per install until it has.
-  const tableDays = ads.days;
-  const storesThrough = [
-    `Google Play up to ${ads.play.through ? shortDate(ads.play.through) : "—"}`,
-    ...(appleOn ? [`App Store up to ${ads.apple.through ? shortDate(ads.apple.through) : "—"}`] : []),
-  ].join(", ");
-  const installLabel = appleOn ? "installs" : "Google Play installs";
-  const hideInstalls = range.key === "current";
+  // Only Meta's own numbers here. Store installs through /r/meta (which Google ads use too) and
+  // cost per install are on the Overview tab, where both platforms are added together.
+  const metaInstallDays = await loadMetaInstallDays(range).catch(() => null);
+  const installsByDay = new Map(metaInstallDays ?? []);
+  const appInstalls = metaInstallDays ? metaInstallDays.reduce((s, [, n]) => s + n, 0) : null;
+  const tableDays = daily.map((d) => ({ ...d, installs: installsByDay.get(d.date) ?? null }));
 
   return (
     <div className="space-y-6">
@@ -238,18 +218,8 @@ export async function MetaAdsDashboard({
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-        Meta Ads reports use saved data from the daily sync or Fetch now. Meta
-        reports dates in {account.timezone}. Clicks on /r/{META_LINK_CODE} aren’t
-        shown here: the link is shared in more places than the ads. Google Play
-        installs use store listing acquisitions with{" "}
-        {results?.playCampaign
-          ? `utm_campaign “${results.playCampaign}”`
-          : `utm_source “${results?.playSource || "—"}”`}{" "}
-        (your daily Play UTM upload, otherwise Google’s report). App Store installs use App Store
-        Connect campaign “{results?.appleCampaign || "—"}” (your daily App Store
-        campaign upload, otherwise Apple’s report). The stores count days in their
-        own time zone (Apple in UTC), Meta in India time, so single days can differ
-        a little; longer ranges even out.
+        Everything on this page is Meta’s own numbers, saved by the daily sync (or Fetch now), in India time. Store installs
+        and cost per install are on the Overview tab.
       </p>
 
       <Section title="From Meta">
@@ -338,86 +308,31 @@ export async function MetaAdsDashboard({
         />
       </Section>
 
-      {/* "Current" runs past Google Play's latest day, so install numbers would mislead there. */}
-      {results && !hideInstalls && (
-        <Section title="What the ads brought">
-          <StatCard
-            icon={<DownloadIcon />}
-            accent="android"
-            label="Google Play Android installs"
-            value={play.through ? formatNumber(play.installs) : "—"}
-            hint={
-              play.through
-                ? `${ads.playTag}, up to ${shortDate(play.through)} (latest Google Play data)`
-                : "No Google Play data for these days yet"
-            }
-          />
-          <AppleInstallsCard installs={ads} connected={appleConnected} />
-          <StatCard
-            icon={<DownloadIcon />}
-            accent="others"
-            label={appleOn ? "Installs, both stores" : "Installs"}
-            value={counted.through ? formatNumber(counted.installs) : "—"}
-            hint={
-              counted.through
-                ? appleOn
-                  ? `${formatNumber(counted.play)} Google Play + ${formatNumber(counted.apple)} App Store, on days both stores have published, up to ${shortDate(counted.through)}`
-                  : `Google Play only, up to ${shortDate(counted.through)}`
-                : "No store data for these days yet"
-            }
-          />
-          <StatCard
-            icon={<WalletIcon />}
-            accent="signups"
-            label={appleOn ? "Cost per install (both stores)" : "Cost per Google Play install"}
-            value={fmtMoney(counted.costPerInstall)}
-            hint={
-              counted.through
-                ? `${money.format(counted.spend)} spent ÷ ${formatNumber(counted.installs)} installs, same days${
-                    counted.spend < totals.spend
-                      ? ` (spend on days ${appleOn ? "a store hasn’t" : "Google Play hasn’t"} published yet is left out)`
-                      : ""
-                  }`
-                : undefined
-            }
-          />
-        </Section>
-      )}
-      {!results && (
-        <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-          No /r/{META_LINK_CODE} link found for store installs. Add an
-          influencer with the link name “{META_LINK_CODE}” and use that link in
-          your ads.
-        </p>
-      )}
+      <Section title="App installs">
+        <StatCard
+          icon={<DownloadIcon />}
+          accent="signups"
+          label="App installs (Meta’s count)"
+          value={appInstalls === null ? "—" : formatNumber(appInstalls)}
+          hint={
+            appInstalls === null
+              ? "Meta’s install count couldn’t be read"
+              : "From App-install campaigns, as Meta counts them"
+          }
+        />
+      </Section>
 
       <Card>
         <CardHeader>
-          <CardTitle>Spend and {installLabel}</CardTitle>
-          <CardDescription>
-            {appleOn
-              ? "Spend per day, and installs from the ad link: Google Play and App Store as separate lines. A line stops where its store hasn’t published yet."
-              : "Spend per day, and Android installs from the ad link. The line stops where Google Play hasn’t published yet."}
-          </CardDescription>
+          <CardTitle>Spend and app installs</CardTitle>
+          <CardDescription>Spend per day, and the app installs Meta counts for that day</CardDescription>
         </CardHeader>
         <CardContent>
           {totals.spend > 0 ? (
             <SpendChart
-              data={tableDays.map((d) => ({
-                date: d.date,
-                spend: d.spend,
-                play: d.play,
-                apple: d.apple,
-              }))}
+              data={tableDays.map((d) => ({ date: d.date, spend: d.spend, installs: d.installs }))}
               currency={account.currency}
-              lines={
-                appleOn
-                  ? [
-                      { key: "play", label: "Google Play installs" },
-                      { key: "apple", label: "App Store installs" },
-                    ]
-                  : [{ key: "play", label: "Google Play installs" }]
-              }
+              lines={[{ key: "installs", label: "App installs (Meta’s count)" }]}
             />
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">
@@ -494,10 +409,7 @@ export async function MetaAdsDashboard({
       <Card>
         <CardHeader>
           <CardTitle>Day by day</CardTitle>
-          <CardDescription>
-            Newest first. Installs: {storesThrough}. “—” means that store hasn’t published the day
-            yet; cost per install shows once {appleOn ? "both stores have" : "Google Play has"} the day.
-          </CardDescription>
+          <CardDescription>Newest first, as Meta reports each day.</CardDescription>
         </CardHeader>
         <CardContent className="max-h-[28rem] overflow-y-auto px-0">
           <Table>
@@ -505,67 +417,22 @@ export async function MetaAdsDashboard({
               <TableRow>
                 <TableHead className="pl-6">Day</TableHead>
                 <TableHead className="text-right">Spent</TableHead>
-                <TableHead className="text-right">Link clicks (Meta)</TableHead>
-                <TableHead className="text-right">
-                  Google Play installs
-                </TableHead>
-                {appleOn && <TableHead className="text-right">App Store installs</TableHead>}
-                <TableHead className="pr-6 text-right">
-                  <span className="inline-flex items-center gap-1">
-                    {appleOn ? "Cost per install" : "Google Play cost per install"}
-                    <NotesInfo
-                      label="How cost per install is worked out"
-                      notes={
-                        appleOn
-                          ? [
-                              "Spent that day ÷ (Google Play + App Store installs) that day.",
-                              "App Store numbers in grey come from Apple’s report, which leaves out small campaigns; upload App Store Connect’s campaign CSV to make them exact.",
-                              "“—” means a store hasn’t published that day yet.",
-                            ]
-                          : [
-                              "Spent that day ÷ Google Play installs that day.",
-                              "Android only, so it reads higher than the true cost.",
-                              "“—” means Google Play hasn’t published that day yet.",
-                            ]
-                      }
-                    />
-                  </span>
-                </TableHead>
+                <TableHead className="text-right">Impressions</TableHead>
+                <TableHead className="text-right">Link clicks</TableHead>
+                <TableHead className="text-right">CTR</TableHead>
+                <TableHead className="pr-6 text-right">App installs</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {[...tableDays].reverse().map((d) => (
                 <TableRow key={d.date}>
                   <TableCell className="pl-6">{shortDate(d.date)}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {money.format(d.spend)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatNumber(d.linkClicks)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {d.play === null ? "—" : formatNumber(d.play)}
-                  </TableCell>
-                  {appleOn && (
-                    <TableCell
-                      className={
-                        d.apple !== null && !d.appleExact
-                          ? "text-right tabular-nums text-muted-foreground"
-                          : "text-right tabular-nums"
-                      }
-                      title={
-                        d.apple !== null && !d.appleExact
-                          ? "From Apple’s report, which leaves out small campaigns"
-                          : undefined
-                      }
-                    >
-                      {d.apple === null ? "—" : formatNumber(d.apple)}
-                    </TableCell>
-                  )}
+                  <TableCell className="text-right tabular-nums">{money.format(d.spend)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNumber(d.impressions)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNumber(d.linkClicks)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{pct(ratio(d.linkClicks, d.impressions))}</TableCell>
                   <TableCell className="pr-6 text-right tabular-nums">
-                    {d.total === null
-                      ? "—"
-                      : fmtMoney(ratio(d.spend, d.total))}
+                    {d.installs === null ? "—" : formatNumber(d.installs)}
                   </TableCell>
                 </TableRow>
               ))}
