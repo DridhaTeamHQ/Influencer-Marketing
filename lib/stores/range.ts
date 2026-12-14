@@ -51,16 +51,15 @@ export type StoreRangeOptions = {
 };
 
 /**
- * Ads: "All time" ends 4 days back because Google Play installs land up to 4 days late and
- * days without them would skew cost per install. "Current" runs up to yesterday.
+ * Ads: one quick range, all data from ALL_TIME_FROM to yesterday (the latest full day both ad
+ * platforms report), plus custom dates. Installs are the platforms' own counts, which come in with
+ * the day itself, so nothing waits for the stores.
  */
-export const ADS_RANGE_KEYS = ["all", "current"] as const satisfies readonly StoreRangeKey[];
-/** Ads names say where each range stops, since both start at ALL_TIME_FROM. */
+export const ADS_RANGE_KEYS = ["all"] as const satisfies readonly StoreRangeKey[];
 export const ADS_RANGE_LABELS: Partial<Record<StoreRangeKey, { label: string; title: string }>> = {
-  all: { label: "With installs", title: "Up to the last day Google Play has installs for (4 days ago)" },
-  current: { label: "Till yesterday", title: "Up to yesterday; the last few days have no Google Play installs yet" },
+  all: { label: "All data", title: "Everything from Jan 1, 2026 up to yesterday" },
 };
-export const ADS_RANGE_OPTIONS: StoreRangeOptions = { defaultKey: "all", endLagDays: 4 };
+export const ADS_RANGE_OPTIONS: StoreRangeOptions = { defaultKey: "all", endLagDays: 1 };
 
 /** `?range=30d`, or `?from=2026-09-01&to=2026-09-30` for a custom range. Defaults to the last 30 days. */
 export function parseStoreRange(
