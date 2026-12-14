@@ -15,7 +15,7 @@ import { prisma } from "@/lib/prisma";
 import { ROLES, ROLE_DESCRIPTIONS, ROLE_LABELS, assignableRoles, type Role } from "@/lib/roles";
 import { getCurrentUser } from "@/lib/session";
 
-export const metadata: Metadata = { title: "Users · Influencer Links" };
+export const metadata: Metadata = { title: "Users · DailyMattr Growth" };
 
 const DESCRIPTION = "Who can sign in to the dashboard, and which sections each role opens.";
 

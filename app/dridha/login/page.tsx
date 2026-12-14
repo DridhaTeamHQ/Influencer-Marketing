@@ -1,11 +1,11 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { LinkIcon } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoginForm } from "./login-form";
 
-export const metadata: Metadata = { title: "Sign in · Influencer Links" };
+export const metadata: Metadata = { title: "Sign in · DailyMattr Growth" };
 
 export default function LoginPage() {
   return (
@@ -15,15 +15,13 @@ export default function LoginPage() {
       </div>
       <div className="w-full max-w-sm space-y-6">
         <div className="flex items-center justify-center gap-2 font-semibold tracking-tight">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <LinkIcon className="size-4" />
-          </span>
-          Influencer Links
+          <BrandMark />
+          DailyMattr Growth
         </div>
         <Card>
           <CardHeader>
             <CardTitle className="text-xl">Sign in</CardTitle>
-            <CardDescription>DailyMattr influencer dashboard</CardDescription>
+            <CardDescription>Influencers, app stores, social and ads in one place</CardDescription>
           </CardHeader>
           <CardContent>
             <Suspense fallback={<LoginForm from={null} />}>

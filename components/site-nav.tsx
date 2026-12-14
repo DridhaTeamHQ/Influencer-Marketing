@@ -3,7 +3,8 @@
 import { Suspense, useTransition } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LinkIcon, LogOutIcon, UploadIcon, UsersIcon } from "lucide-react";
+import { LogOutIcon, UploadIcon, UsersIcon } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -45,10 +46,8 @@ export function SiteNav({ user }: { user: NavUser | null }) {
     <header className="sticky top-0 z-40 border-b border-border/60 bg-background/70 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
         <Link href={user ? homeFor(user.role) : routes.dashboard} className="flex items-center gap-2 font-semibold tracking-tight">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <LinkIcon className="size-3.5" />
-          </span>
-          <span className="hidden sm:inline">Influencer Links</span>
+          <BrandMark className="size-7" />
+          <span className="hidden sm:inline">DailyMattr Growth</span>
         </Link>
 
         {/* The pathname is only known at request time, so the active state streams in. */}

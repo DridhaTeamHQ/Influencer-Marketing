@@ -12,8 +12,8 @@ const poppins = Poppins({
 });
 
 export const metadata: Metadata = {
-  title: "Influencer Links",
-  description: "Generate app download links for influencers and track every click.",
+  title: "DailyMattr Growth",
+  description: "DailyMattr’s growth dashboard: influencer links, app stores, social and ads in one place.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
