@@ -40,7 +40,7 @@ import {
   type ReferralPoint,
   type StoreReport,
 } from "@/lib/stores/stats";
-import { CHART_LABELS, getChartStatus, syncStoreChart } from "@/lib/stores/charts";
+import { CHART_LABELS, CHART_SOURCES, getChartStatus, syncStoreChart } from "@/lib/stores/charts";
 import { getLatestChart, getRankingSummary } from "@/lib/stores/rankings";
 import { getSyncStatus, missingEnvFor, runSync } from "@/lib/stores/sync";
 
@@ -332,7 +332,7 @@ export async function StoreDashboard({
 
       {referrals && <ReferralSection {...referrals} />}
 
-      {!overall && <RankingCard store={config.title} label={CHART_LABELS[stores[0]!]} ranking={ranking} chart={chart} status={chartStatus} />}
+      {!overall && <RankingCard store={config.title} label={CHART_LABELS[stores[0]!]} sources={CHART_SOURCES[stores[0]!]} ranking={ranking} chart={chart} status={chartStatus} />}
 
       <Card>
         <CardHeader>

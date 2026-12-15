@@ -1,4 +1,5 @@
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, TrophyIcon } from "lucide-react";
+import { NotesInfo } from "@/components/stores/accuracy-badge";
 import { ChartListTable } from "@/components/stores/chart-list";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,6 +37,7 @@ const TOP = 150;
 export function RankingCard({
   store,
   label,
+  sources,
   ranking,
   chart,
   status,
@@ -43,6 +45,8 @@ export function RankingCard({
   store: string;
   /** Which chart, e.g. "Top free · News & Magazines · India". */
   label: string;
+  /** Where the ranking comes from, shown on hover over the "i" icon. */
+  sources: string[];
   ranking: RankingSummary | null;
   chart: ChartList | null;
   status: ChartStatus;
@@ -69,6 +73,7 @@ export function RankingCard({
         <CardTitle className="flex items-center gap-2">
           <TrophyIcon className="size-4 text-primary" />
           Store ranking
+          <NotesInfo notes={sources} label="Where the ranking comes from" />
         </CardTitle>
         <CardDescription>
           {label}

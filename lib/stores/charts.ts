@@ -17,6 +17,20 @@ export const CHART_LABELS: Record<AppStore, string> = {
   APP_STORE: "Top free · Magazines & Newspapers · India",
 };
 
+/** Where each store's ranking comes from, shown on hover over the ranking card's "i" icon. */
+export const CHART_SOURCES: Record<AppStore, string[]> = {
+  GOOGLE_PLAY: [
+    "From Google Play’s public Top free chart for News & Magazines in India (top 200), the same list people see in the Play Store.",
+    "Play Console doesn’t report chart positions and Google has no chart API, so the public store pages are read (google-play-scraper).",
+    "Fetched on every Sync now and daily at 10:00 IST. One position per day; the arrow compares with the previous day we have.",
+  ],
+  APP_STORE: [
+    "From Apple’s public Top free chart feed (iTunes RSS) for Magazines & Newspapers in India, which lists the top 100.",
+    "App Store Connect doesn’t report chart positions, so this is the store’s own public chart, not a console number.",
+    "Fetched on every Sync now and daily at 10:00 IST. One position per day; the arrow compares with the previous day we have.",
+  ],
+};
+
 type FetchedEntry = { rank: number; appName: string; developer: string; ours: boolean };
 
 type AppleFeed = {
