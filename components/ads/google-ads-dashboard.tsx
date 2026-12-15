@@ -11,6 +11,7 @@ import {
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
+import { FetchNowButton } from "@/components/social/fetch-now-button";
 import { StaleNotice } from "@/components/social/stale-notice";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +29,7 @@ import {
   type GoogleBreakdown,
   type GoogleTotals,
 } from "@/lib/ads/google-ads";
+import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { percentChange } from "@/lib/analytics";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
@@ -73,6 +75,8 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
   if (missing.length) return <SetupNeeded missing={missing} />;
 
   let loaded: Awaited<ReturnType<typeof loadGoogleAds>>;
+  // Fetch now syncs Meta and Google together, so both show the same moment.
+  const allowance = await allAdsFetchAllowance();
   try {
     loaded = await loadGoogleAds(range);
   } catch (e) {
@@ -95,6 +99,7 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
         }
       >
         {account.status !== "ENABLED" && <Badge variant="destructive">{CUSTOMER_STATUS[account.status] ?? titleCase(account.status)}</Badge>}
+        <FetchNowButton platform="allAds" {...allowance} />
       </PageHeader>
 
       <StaleNotice error={loaded.error} fetchedAt={loaded.fetchedAt} />
@@ -114,8 +119,8 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
       </div>
 
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-        Everything on this page is Google’s own numbers, read from Google Ads every hour, in India time. App installs are the
-        installs of our app Google credits to these ads (Google can split one install between ads, so it may show decimals).
+        Everything on this page is Google’s own numbers, in India time, read from Google Ads each time Meta Ads syncs (daily, or Fetch now), so both show the same moment. App installs are the
+        installs of our app as Google Ads shows them in its Installs column (Google can split one install between ads, so it may show decimals).
         Meta and Google together are on the Overview tab.
       </p>
 
@@ -154,7 +159,7 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
           accent="android"
           label="App installs (Google’s count)"
           value={conv.format(installs.total)}
-          hint="Installs of our app Google credits to these ads, goal or not"
+          hint="As in the Installs column of Google Ads"
         />
         <StatCard
           icon={<WalletIcon />}

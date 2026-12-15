@@ -14,14 +14,25 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
-import { fetchMetaAdsNow } from "@/lib/ads/actions";
+import { fetchAllAdsNow, fetchMetaAdsNow } from "@/lib/ads/actions";
 import { fetchMetaNow } from "@/lib/social/actions";
 import { cn } from "@/lib/utils";
 
-const LABELS = { instagram: "Instagram", facebook: "Facebook", metaAds: "Meta Ads" } as const;
+const LABELS = { instagram: "Instagram", facebook: "Facebook", metaAds: "Meta Ads", allAds: "Meta and Google Ads" } as const;
 type Platform = keyof typeof LABELS;
+const ADS: Platform[] = ["metaAds", "allAds"];
 
-const fetchFor = (platform: Platform) => (platform === "metaAds" ? fetchMetaAdsNow() : fetchMetaNow(platform));
+const fetchFor = (platform: Platform): Promise<{ ok: true; warning?: string } | { ok: false; error: string }> =>
+  platform === "metaAds"
+    ? fetchMetaAdsNow()
+    : platform === "allAds"
+      ? fetchAllAdsNow()
+      : fetchMetaNow(platform);
+
+const DESCRIPTIONS: Partial<Record<Platform, string>> = {
+  metaAds: "Refresh all Meta Ads reports together.",
+  allAds: "Refresh Meta Ads and Google Ads together, up to now, so both show the same moment.",
+};
 
 /**
  * "Fetch now" beside the page title: reads the numbers from Meta again instead of today's saved
@@ -38,7 +49,7 @@ export function FetchNowButton({ platform, left, limit, blocked }: { platform: P
       const result = await fetchFor(platform).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : "Try again." }));
       setOpen(false);
       if (result.ok && "warning" in result && typeof result.warning === "string") {
-        toast.add({ title: "Meta Ads partially refreshed", description: result.warning, type: "warning" });
+        toast.add({ title: `${label} partially refreshed`, description: result.warning, type: "warning" });
       } else if (result.ok) {
         toast.add({ title: `Fetched the latest from ${label}`, type: "success" });
       } else {
@@ -67,16 +78,14 @@ export function FetchNowButton({ platform, left, limit, blocked }: { platform: P
             Fetch from {label} now?
           </DialogTitle>
           <DialogDescription>
-            {platform === "metaAds"
-              ? "Refresh all Meta Ads reports together."
-              : "The numbers update once a day. Fetch now if you need newer numbers."}
+            {DESCRIPTIONS[platform] ?? "The numbers update once a day. Fetch now if you need newer numbers."}
           </DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
           {left === 1
             ? `This is the last fetch allowed today (of ${limit}).`
             : `You can fetch ${left} more time${left === 1 ? "" : "s"} today (of ${limit}).`}{" "}
-          {platform === "metaAds"
+          {ADS.includes(platform)
             ? "The dashboard will continue showing saved data while the sync runs."
             : "It can take up to a minute. Other date ranges are fetched again when you open them."}
         </p>

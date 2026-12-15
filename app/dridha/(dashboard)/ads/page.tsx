@@ -36,7 +36,7 @@ async function AdsView({ searchParams }: Pick<PageProps<"/dridha/ads">, "searchP
   const params = await searchParams;
   const platform = platforms.find((p) => p.key === params.platform)?.key ?? "meta";
   // The ad accounts report in India time, so "today" is India's date.
-  // Old links say range=current; it's the same dates as "all" now (Jan 1 to yesterday).
+  // Old links say range=current; it's the same dates as "all" now (Jan 1 to today).
   const range = parseStoreRange(params.range === "current" ? { ...params, range: "all" } : params, indiaToday(), ADS_RANGE_OPTIONS);
   // Installs come from the store reports: copy new ones after this response if they're stale.
   syncStaleStoresLater((await headers()).get("x-vercel-oidc-token"));

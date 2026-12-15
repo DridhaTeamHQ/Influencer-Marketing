@@ -15,7 +15,8 @@ import { META_ADS_PLATFORM } from "@/lib/social/snapshots";
 import { ADS_RANGE_KEYS, ADS_RANGE_OPTIONS, parseStoreRange, shiftStoreDay } from "@/lib/stores/range";
 import { errorMessage, indiaToday, missingEnv } from "@/lib/stores/shared";
 
-const MANUAL_LIMIT = 1;
+/** "Fetch now" presses a day (the Ads Overview's "Fetch now" uses one too). */
+const MANUAL_LIMIT = 2;
 const RECENT_DAYS = 7;
 const HISTORY_DAYS = 365;
 const LEASE_MS = 180_000;
@@ -30,6 +31,8 @@ type SyncState = {
   error?: string | null;
   dailyDay?: string;
   manualDay?: string;
+  /** Manual syncs on manualDay; missing on states saved when only one was allowed. */
+  manualCount?: number;
   retryAt?: number;
   run?: { id: string; expiresAt: number } | null;
 };
@@ -76,11 +79,20 @@ export async function readMetaAdsDays(accountId: string, series: MetaAdsSeries, 
   return days.flatMap(({ data }) => data as MetaAdsRow[]);
 }
 
+/** When the last Meta Ads sync (daily or Fetch now) saved, or null before the first one. */
+export async function metaAdsSyncedAt() {
+  const accountId = metaAdsAccountId();
+  if (!/^\d+$/.test(accountId)) return null;
+  const savedAt = (await readMetaAdsSyncState(accountId)).coverage.overview?.savedAt;
+  return savedAt ? new Date(savedAt) : null;
+}
+
 export function metaAdsSyncAllowance(state: SyncState) {
   const now = new Date();
   const running = (state.run?.expiresAt ?? 0) > now.getTime();
   const retryAt = state.retryAt ?? 0;
-  const left = state.manualDay === indiaToday() ? 0 : MANUAL_LIMIT;
+  const used = state.manualDay === indiaToday() ? (state.manualCount ?? 1) : 0;
+  const left = Math.max(MANUAL_LIMIT - used, 0);
   const blocked = running
     ? "A Meta Ads sync is already running."
     : retryAt > now.getTime()
@@ -117,7 +129,7 @@ function claimSync(accountId: string, trigger: "daily" | "manual") {
     const allowance = metaAdsSyncAllowance(state);
     if (allowance.blocked) return { message: allowance.blocked };
     if (trigger === "daily" && state.dailyDay === day) return { message: "The daily Meta Ads sync was already started." };
-    if (trigger === "manual" && !allowance.left) return { message: "Today's manual Meta Ads sync has already been used." };
+    if (trigger === "manual" && !allowance.left) return { message: `Meta Ads was already fetched ${MANUAL_LIMIT} times today.` };
 
     const id = randomUUID();
     const next = {
@@ -125,6 +137,7 @@ function claimSync(accountId: string, trigger: "daily" | "manual") {
       // A manual run before the cron already covers today's automatic refresh.
       dailyDay: day,
       manualDay: trigger === "manual" ? day : state.manualDay,
+      manualCount: trigger === "manual" ? (state.manualDay === day ? (state.manualCount ?? 1) : 0) + 1 : state.manualCount,
       run: { id, expiresAt: Date.now() + LEASE_MS },
     };
     await saveState(tx, key, next);
@@ -132,13 +145,14 @@ function claimSync(accountId: string, trigger: "daily" | "manual") {
   });
 }
 
+/** Up to today (so far): every run re-reads the last RECENT_DAYS, so a partial today is corrected later. */
 function syncDates(series: MetaAdsSeries, day: string, previous?: Coverage): MetaAdsDates {
   const history = shiftStoreDay(day, -(series === "overview" ? 2 * HISTORY_DAYS : HISTORY_DAYS));
   const recent = shiftStoreDay(day, -RECENT_DAYS);
   const afterPrevious = previous && shiftStoreDay(previous.to, 1);
   return {
     from: afterPrevious ? (afterPrevious < recent ? afterPrevious : recent) : history,
-    to: shiftStoreDay(day, -1),
+    to: day,
   };
 }
 

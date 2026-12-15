@@ -51,15 +51,16 @@ export type StoreRangeOptions = {
 };
 
 /**
- * Ads: one quick range, all data from ALL_TIME_FROM to yesterday (the latest full day both ad
- * platforms report), plus custom dates. Installs are the platforms' own counts, which come in with
- * the day itself, so nothing waits for the stores.
+ * Ads: one quick range, all data from ALL_TIME_FROM up to today, plus custom dates. Both platforms
+ * report today so far: Google is read every hour, Meta's sync (daily, or Fetch now) saves today too
+ * and corrects it on the next run. Installs are the platforms' own counts, which come in with the
+ * day itself, so nothing waits for the stores.
  */
 export const ADS_RANGE_KEYS = ["all"] as const satisfies readonly StoreRangeKey[];
 export const ADS_RANGE_LABELS: Partial<Record<StoreRangeKey, { label: string; title: string }>> = {
-  all: { label: "All data", title: "Everything from Jan 1, 2026 up to yesterday" },
+  all: { label: "All data", title: "Everything from Jan 1, 2026 up to today (today so far)" },
 };
-export const ADS_RANGE_OPTIONS: StoreRangeOptions = { defaultKey: "all", endLagDays: 1 };
+export const ADS_RANGE_OPTIONS: StoreRangeOptions = { defaultKey: "all", endLagDays: 0 };
 
 /** `?range=30d`, or `?from=2026-09-01&to=2026-09-30` for a custom range. Defaults to the last 30 days. */
 export function parseStoreRange(

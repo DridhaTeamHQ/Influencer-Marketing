@@ -3,11 +3,13 @@ import { DownloadIcon, EyeIcon, MousePointerClickIcon, PercentIcon, WalletIcon }
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
+import { FetchNowButton } from "@/components/social/fetch-now-button";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { CHANNEL_LABELS } from "@/lib/ads/google-ads";
 import { getAdsOverview, type AdsOverviewData, type OverviewDay, type PlatformSummary } from "@/lib/ads/overview";
 import { percentChange } from "@/lib/analytics";
@@ -54,7 +56,7 @@ export function AdsOverviewSkeleton() {
 
 export async function AdsOverview({ range }: { range: StoreRange }) {
   await connection();
-  const o = await getAdsOverview(range, channelLabel);
+  const [o, allowance] = await Promise.all([getAdsOverview(range, channelLabel), allAdsFetchAllowance()]);
   const { totals, prev, included, counted } = o;
   const names = included.map((p) => p.label).join(" + ") || "No platform";
   const notes = platformNotes(o.platforms, range);
@@ -73,7 +75,9 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={TITLE} description={DESCRIPTION} />
+      <PageHeader title={TITLE} description={DESCRIPTION}>
+        <FetchNowButton platform="allAds" {...allowance} />
+      </PageHeader>
 
       {notes.length > 0 && (
         <div role="status" className="space-y-1 rounded-lg bg-muted p-3 text-sm text-muted-foreground">

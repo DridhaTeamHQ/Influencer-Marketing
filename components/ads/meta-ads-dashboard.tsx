@@ -15,6 +15,7 @@ import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { FetchNowButton } from "@/components/social/fetch-now-button";
+import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -105,6 +106,8 @@ export async function MetaAdsDashboard({
     return <SetupNeeded error={errorMessage(e)} />;
   }
   const { allowance } = loaded;
+  // Fetch now syncs Meta and Google together, so both show the same moment.
+  const syncAllowance = await allAdsFetchAllowance();
   const rangeParams: Record<string, string> = report
     ? { platform: "meta", report }
     : { platform: "meta" };
@@ -112,7 +115,7 @@ export async function MetaAdsDashboard({
     return (
       <div className="space-y-4">
         <PageHeader title={TITLE} description={DESCRIPTION}>
-          <FetchNowButton platform="metaAds" {...allowance} />
+          <FetchNowButton platform="allAds" {...syncAllowance} />
         </PageHeader>
         <StoreRangeFilter
           range={range}
@@ -175,7 +178,7 @@ export async function MetaAdsDashboard({
             {ACCOUNT_STATUS[account.status] ?? `Status ${account.status}`}
           </Badge>
         )}
-        <FetchNowButton platform="metaAds" {...allowance} />
+        <FetchNowButton platform="allAds" {...syncAllowance} />
       </PageHeader>
 
       {(loaded.error || allowance.blocked) && (

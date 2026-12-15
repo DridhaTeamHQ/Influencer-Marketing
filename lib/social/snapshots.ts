@@ -23,8 +23,9 @@ export const META_ADS_PLATFORM = "OTHER";
 
 /**
  * Google Ads (lib/ads/google-ads.ts) saves its copies under the same value, with keys starting
- * "google-ads:". It has no "Fetch now" of its own: Google allows plenty of calls, so its copies are
- * simply re-read after an hour (see `maxAgeMs`).
+ * "google-ads:". Its copies are re-read after each Meta Ads sync, so both show the same moment
+ * (see loadGoogleAds), and after a "Fetch now" press, which syncs both and is also counted in
+ * SocialFetch under this value (Meta Ads counts its presses in its own sync state).
  */
 export const GOOGLE_ADS_PLATFORM = "OTHER";
 
@@ -74,14 +75,16 @@ export function snapshot<T>(
 export type SnapshotOptions = {
   /** Also re-read once the saved copy is this old, instead of only once a day. */
   maxAgeMs?: number;
+  /** Re-read copies saved before this, instead of once a day (a "Fetch now" press still counts). */
+  freshFrom?: Date | null;
 };
 
-async function load<T>(platform: MetaPlatform, key: string, read: () => Promise<T>, { maxAgeMs }: SnapshotOptions): Promise<Snapshot<T>> {
+async function load<T>(platform: MetaPlatform, key: string, read: () => Promise<T>, { maxAgeMs, freshFrom: from }: SnapshotOptions): Promise<Snapshot<T>> {
   const [row, lastManual] = await Promise.all([
     prisma.socialSnapshot.findUnique({ where: { platform_key: { platform, key } } }),
     prisma.socialFetch.findFirst({ where: { platform }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
   ]);
-  const freshFrom = latest(startOfToday(), lastManual?.createdAt, maxAgeMs ? new Date(Date.now() - maxAgeMs) : null);
+  const freshFrom = latest(from ?? startOfToday(), lastManual?.createdAt, maxAgeMs ? new Date(Date.now() - maxAgeMs) : null);
   const saved = row?.data != null && row.fetchedAt ? { data: row.data as T, fetchedAt: row.fetchedAt } : null;
 
   if (saved && saved.fetchedAt >= freshFrom) return { ...saved, error: null };
