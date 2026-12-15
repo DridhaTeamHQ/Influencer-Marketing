@@ -69,8 +69,11 @@ export type CampaignDownloads = {
 /** Play Console's "by UTM campaign" CSV uploads, which name every campaign Google's report puts in "Other". */
 const PLAY_CSV_SOURCE = { store: "GOOGLE_PLAY", report: PLAY_UTM_REPORTS.campaign, split: "SOURCE" } as const;
 
+/** Plain data only, so it survives the JSON round trip through the Redis cache. */
+type CampaignDownloadMaps = { playMap: Map<string, number>; appleMap: Map<string, number> };
+
 /** All-time downloads per store campaign, read once and matched per influencer. */
-async function readGetCampaignDownloads(): Promise<CampaignDownloads> {
+async function readCampaignDownloadMaps(): Promise<CampaignDownloadMaps> {
   // Days with an uploaded CSV take Play's numbers from it; every other day from Google's report.
   const csvDays = (
     await prisma.storeStat.findMany({ where: PLAY_CSV_SOURCE, distinct: ["date"], select: { date: true } })
@@ -89,8 +92,14 @@ async function readGetCampaignDownloads(): Promise<CampaignDownloads> {
     for (const r of rows) map.set(norm(r.utmCampaign), (map.get(norm(r.utmCampaign)) ?? 0) + (r._sum.downloads ?? 0));
     return map;
   };
-  const playMap = toMap(play);
-  const appleMap = toMap(apple);
+  return { playMap: toMap(play), appleMap: toMap(apple) };
+}
+
+// Cached in Redis; see lib/cache.ts. Functions can't be cached, so forInfluencer is added after reading.
+const getCampaignDownloadMaps = cached("campaign-downloads:maps", readCampaignDownloadMaps, { tags: ["stores", "links"], ttl: STORE_TTL });
+
+export async function getCampaignDownloads(): Promise<CampaignDownloads> {
+  const { playMap, appleMap } = await getCampaignDownloadMaps();
   let playPooled = 0;
   for (const [name, n] of playMap) if (PLAY_POOLED.has(name)) playPooled += n;
 
@@ -110,6 +119,3 @@ async function readGetCampaignDownloads(): Promise<CampaignDownloads> {
     },
   };
 }
-
-// Cached in Redis; see lib/cache.ts.
-export const getCampaignDownloads = cached("campaign-downloads:getCampaignDownloads", readGetCampaignDownloads, { tags: ["stores", "links"], ttl: STORE_TTL });
