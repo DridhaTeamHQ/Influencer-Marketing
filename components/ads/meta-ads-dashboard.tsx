@@ -535,7 +535,7 @@ function Section({
       {title && (
         <h3 className="text-sm font-medium text-muted-foreground">{title}</h3>
       )}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
+      <div className="grid gap-4 [&_[data-slot=card]]:bg-muted dark:[&_[data-slot=card]]:bg-card sm:grid-cols-2 lg:grid-cols-4">{children}</div>
     </section>
   );
 }
