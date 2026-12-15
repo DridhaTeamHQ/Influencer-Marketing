@@ -41,7 +41,7 @@ import {
   type AdTotals,
   type MetaAdsReportKey,
 } from "@/lib/ads/meta-ads";
-import { loadMetaInstallDays } from "@/lib/ads/overview";
+import { loadMetaInstallDays, loadMetaInstallSpend } from "@/lib/ads/overview";
 import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
 import { percentChange } from "@/lib/analytics";
 import { formatNumber, timeAgo } from "@/lib/format";
@@ -158,6 +158,24 @@ export async function MetaAdsDashboard({
   // Only Meta's own numbers here. Store installs through /r/meta (which Google ads use too) and
   // cost per install are on the Overview tab, where both platforms are added together.
   const metaInstallDays = await loadMetaInstallDays(range).catch(() => null);
+  // App-install campaigns vs the rest (Traffic...), by campaign objective.
+  const installSpend = await loadMetaInstallSpend(range).catch(() => null);
+  const trafficSpend = installSpend ? installSpend.leftOut.reduce((s, c) => s + c.spend, 0) : null;
+  const trafficNames = installSpend?.leftOut.map((c) => `“${c.name}”`).join(", ");
+  // Campaign numbers by kind: Traffic campaigns are the ones left out of cost per install.
+  const trafficIds = new Set(installSpend?.leftOut.map((c) => c.id) ?? []);
+  const kindTotals = (traffic: boolean) => {
+    const list = campaigns.filter((c) => trafficIds.has(c.id) === traffic);
+    return {
+      spend: list.reduce((t, c) => t + c.spend, 0),
+      clicks: list.reduce((t, c) => t + c.linkClicks, 0),
+      impressions: list.reduce((t, c) => t + c.impressions, 0),
+    };
+  };
+  const installKind = kindTotals(false);
+  const trafficKind = kindTotals(true);
+  const installCampaignSpend = trafficSpend === null ? null : totals.spend - trafficSpend;
+  const roundShare = (r: number | null) => (r === null ? "—" : `${Math.round(r * 100)}%`);
   const installsByDay = new Map(metaInstallDays ?? []);
   const appInstalls = metaInstallDays ? metaInstallDays.reduce((s, [, n]) => s + n, 0) : null;
   const tableDays = daily.map((d) => ({ ...d, installs: installsByDay.get(d.date) ?? null }));
@@ -220,12 +238,12 @@ export async function MetaAdsDashboard({
         />
       </div>
 
-      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+      {/* <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
         Everything on this page is Meta’s own numbers, saved by the daily sync (or Fetch now), in India time. Meta and
         Google together are on the Overview tab.
-      </p>
+      </p> */}
 
-      <Section title="From Meta">
+      <Section title="All campaigns">
         <MoneyCard
           icon={<WalletIcon />}
           accent="ios"
@@ -288,7 +306,7 @@ export async function MetaAdsDashboard({
           )}
           hint="Spend ÷ link clicks"
         />
-        <StatCard
+        {/* <StatCard
           icon={<GaugeIcon />}
           label="CPM"
           invert
@@ -298,7 +316,7 @@ export async function MetaAdsDashboard({
             prev ? ratio(prev.spend * 1000, prev.impressions) : null,
           )}
           hint="Cost per 1,000 impressions"
-        />
+        /> */}
         <StatCard
           icon={<RepeatIcon />}
           label="Frequency"
@@ -311,19 +329,72 @@ export async function MetaAdsDashboard({
         />
       </Section>
 
-      <Section title="App installs">
-        <StatCard
-          icon={<DownloadIcon />}
-          accent="signups"
-          label="App installs (Meta’s count)"
-          value={appInstalls === null ? "—" : formatNumber(appInstalls)}
-          hint={
-            appInstalls === null
-              ? "Meta’s install count couldn’t be read"
-              : "From App-install campaigns, as Meta counts them"
-          }
-        />
-      </Section>
+      {installCampaignSpend !== null && (
+        <Section title="Install campaigns">
+          <StatCard
+            icon={<WalletIcon />}
+            accent="ios"
+            label="Spend"
+            value={fmtMoney(installCampaignSpend)}
+            hint={`${roundShare(ratio(installCampaignSpend, totals.spend))} of all spend · App-install campaigns`}
+          />
+          <StatCard
+            icon={<DownloadIcon />}
+            accent="android"
+            label="Installs"
+            value={appInstalls === null ? "—" : formatNumber(appInstalls)}
+            hint={appInstalls === null ? "Meta’s install count couldn’t be read" : "App installs, as Meta counts them"}
+          />
+          <StatCard
+            icon={<WalletIcon />}
+            accent="signups"
+            label="Cost per install"
+            invert
+            value={fmtMoney(ratio(installCampaignSpend, appInstalls))}
+            hint={appInstalls ? `${money.format(installCampaignSpend)} ÷ ${formatNumber(appInstalls)}` : "No installs yet"}
+          />
+          <StatCard
+            icon={<MousePointerClickIcon />}
+            accent="others"
+            label="Link clicks"
+            value={formatNumber(installKind.clicks)}
+            hint={`${fmtMoney(ratio(installKind.spend, installKind.clicks))} CPC · ${pct(ratio(installKind.clicks, installKind.impressions))} CTR`}
+          />
+        </Section>
+      )}
+
+      {trafficSpend !== null && trafficSpend > 0 && (
+        <Section title="Clicks campaigns">
+          <StatCard
+            icon={<WalletIcon />}
+            accent="ios"
+            label="Spend"
+            value={fmtMoney(trafficSpend)}
+            hint={`${roundShare(ratio(trafficSpend, totals.spend))} of all spend${trafficNames ? ` · ${trafficNames}` : ""}`}
+          />
+          <StatCard
+            icon={<MousePointerClickIcon />}
+            accent="others"
+            label="Link clicks"
+            value={formatNumber(trafficKind.clicks)}
+            hint={`${formatNumber(trafficKind.impressions)} impressions`}
+          />
+          <StatCard
+            icon={<WalletIcon />}
+            accent="signups"
+            label="Cost per click"
+            invert
+            value={fmtMoney(ratio(trafficKind.spend, trafficKind.clicks))}
+            hint={`${money.format(trafficKind.spend)} ÷ ${formatNumber(trafficKind.clicks)}`}
+          />
+          <StatCard
+            icon={<PercentIcon />}
+            label="CTR (link)"
+            value={pct(ratio(trafficKind.clicks, trafficKind.impressions))}
+            hint="Link clicks ÷ impressions"
+          />
+        </Section>
+      )}
 
       <Card>
         <CardHeader>
@@ -499,6 +570,7 @@ function MoneyCard({
   now,
   before,
   format,
+  split,
   ...props
 }: {
   now: number;
@@ -507,13 +579,16 @@ function MoneyCard({
   icon: React.ReactNode;
   accent?: Accent;
   label: string;
+  /** Shown before the previous period, e.g. how the spend splits. */
+  split?: string;
 }) {
+  const earlier = before == null ? undefined : `${format(before)} the period before`;
   return (
     <StatCard
       {...props}
       value={format(now)}
       change={change(now, before)}
-      hint={before == null ? undefined : `${format(before)} the period before`}
+      hint={[split, earlier].filter(Boolean).join(" · ") || undefined}
     />
   );
 }

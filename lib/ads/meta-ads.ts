@@ -229,7 +229,7 @@ function accountDetail(
   }];
 }
 
-function rollUpBreakdown(rows: MetaAdsRow[], series: Exclude<MetaAdsSeries, "overview" | "actions" | "video">, range: StoreRange) {
+function rollUpBreakdown(rows: MetaAdsRow[], series: Exclude<MetaAdsSeries, "overview" | "actions" | "video" | "campaignInstalls">, range: StoreRange) {
   return [...groupBreakdowns(rows, series).values()].map((group) => {
     const { spend, impressions, reach, linkClicks } = totalsFor(group, range);
     return {

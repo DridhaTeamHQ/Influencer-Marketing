@@ -31,6 +31,8 @@ export type MetaAdsRow = Partial<Record<
 const dailyQueries = {
   overview: { level: "account", fields: `${FIELDS},frequency` },
   campaigns: { level: "campaign", fields: `campaign_id,campaign_name,${FIELDS}` },
+  /** Meta's install count per campaign, for cost per install by campaign. */
+  campaignInstalls: { level: "campaign", fields: "campaign_id,campaign_name,spend,actions", action_breakdowns: "action_type" },
   actions: {
     level: "account",
     fields: "spend,outbound_clicks,actions,action_values,cost_per_action_type",
@@ -149,6 +151,10 @@ export function createMetaAdsClient(accountId: string, token: string) {
       const url = new URL(`${GRAPH}/${VERSION}/${campaignId}`);
       url.searchParams.set("fields", "objective");
       return (await request<{ objective?: string }>(url)).objective ?? "";
+    },
+    /** Installs per campaign over the whole range (one row per campaign), read live. */
+    campaignInstallTotals(dates: MetaAdsDates) {
+      return insights({ ...dailyQueries.campaignInstalls, time_range: JSON.stringify({ since: dates.from, until: dates.to }) });
     },
     exact(ranges: MetaAdsDates[], level: "account" | "campaign") {
       return insights({

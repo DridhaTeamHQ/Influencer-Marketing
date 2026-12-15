@@ -20,6 +20,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
+  APP_CHANNEL,
   CHANNEL_LABELS,
   CUSTOMER_STATUS,
   GOOGLE_ADS_SCOPE,
@@ -84,9 +85,25 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
   }
   // Only Google's own numbers here. Store installs and cost per install from our own data are on the
   // Overview tab, where both platforms are added together.
-  const { account, totals, prev, daily, campaigns, installs, networks, cities, assetGroups } = loaded.data;
+  const { account, totals, prev, daily, campaigns, networks, cities, assetGroups } = loaded.data;
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency, maximumFractionDigits: 2 });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
+  // App campaigns are the install campaigns; the rest (Performance Max, Search...) buys clicks.
+  const appCampaigns = campaigns.filter((c) => c.channel === APP_CHANNEL);
+  const clickCampaigns = campaigns.filter((c) => c.channel !== APP_CHANNEL);
+  const add = (list: typeof campaigns) => ({
+    cost: list.reduce((s, c) => s + c.cost, 0),
+    clicks: list.reduce((s, c) => s + c.clicks, 0),
+    impressions: list.reduce((s, c) => s + c.impressions, 0),
+    installs: list.reduce((s, c) => s + c.installs, 0),
+  });
+  const app = add(appCampaigns);
+  const click = add(clickCampaigns);
+  const share = (r: number | null) => (r === null ? "—" : `${Math.round(r * 100)}%`);
+  const clickNames = campaigns
+    .filter((c) => c.channel !== APP_CHANNEL && c.cost > 0)
+    .map((c) => `“${c.name}”`)
+    .join(", ");
 
   return (
     <div className="space-y-6">
@@ -118,13 +135,13 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
         />
       </div>
 
-      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+      {/* <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
         Everything on this page is Google’s own numbers, in India time, read from Google Ads each time Meta Ads syncs (daily, or Fetch now), so both show the same moment. App installs are the
         installs of our app as Google Ads shows them in its Installs column (Google can split one install between ads, so it may show decimals).
         Meta and Google together are on the Overview tab.
-      </p>
+      </p> */}
 
-      <Section title="From Google Ads">
+      <Section title="All campaigns" cols={5}>
         <MoneyCard icon={<WalletIcon />} accent="ios" label="Amount spent" now={totals.cost} before={prev.cost} format={fmtMoney} />
         <CountCard icon={<EyeIcon />} accent="android" label="Impressions" name="impressions" totals={totals} prev={prev} hint="Times the ads were shown" />
         <CountCard icon={<MousePointerClickIcon />} accent="others" label="Clicks" name="clicks" totals={totals} prev={prev} hint="Clicks on the ads, as Google counts them" />
@@ -135,9 +152,6 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
           change={change(ratio(totals.clicks, totals.impressions), ratio(prev.clicks, prev.impressions))}
           hint="Clicks ÷ impressions"
         />
-      </Section>
-
-      <Section>
         <StatCard
           icon={<MousePointerClickIcon />}
           label="Average cost per click"
@@ -146,30 +160,72 @@ export async function GoogleAdsDashboard({ range, report }: { range: StoreRange;
           change={change(ratio(totals.cost, totals.clicks), ratio(prev.cost, prev.clicks))}
           hint="Spend ÷ clicks"
         />
+      </Section>
+
+      <Section title="Install campaigns">
         <StatCard
-          icon={<GaugeIcon />}
-          label="CPM"
-          invert
-          value={fmtMoney(ratio(totals.cost * 1000, totals.impressions))}
-          change={change(ratio(totals.cost * 1000, totals.impressions), ratio(prev.cost * 1000, prev.impressions))}
-          hint="Cost per 1,000 impressions"
+          icon={<WalletIcon />}
+          accent="ios"
+          label="Spend"
+          value={fmtMoney(app.cost)}
+          hint={`${share(ratio(app.cost, totals.cost))} of all spend · App campaigns`}
         />
         <StatCard
           icon={<DownloadIcon />}
           accent="android"
-          label="App installs (Google’s count)"
-          value={conv.format(installs.total)}
+          label="Installs"
+          value={conv.format(app.installs)}
           hint="As in the Installs column of Google Ads"
         />
         <StatCard
           icon={<WalletIcon />}
           accent="signups"
-          label="Cost per install (Google’s count)"
+          label="Cost per install"
           invert
-          value={fmtMoney(ratio(totals.cost, installs.total))}
-          hint="Spend ÷ Google’s install count"
+          value={fmtMoney(ratio(app.cost, app.installs))}
+          hint={`${money.format(app.cost)} ÷ ${conv.format(app.installs)}`}
+        />
+        <StatCard
+          icon={<MousePointerClickIcon />}
+          accent="others"
+          label="Clicks"
+          value={formatNumber(app.clicks)}
+          hint={`${fmtMoney(ratio(app.cost, app.clicks))} CPC · ${pct(ratio(app.clicks, app.impressions))} CTR`}
         />
       </Section>
+
+      {click.cost > 0 && (
+        <Section title="Clicks campaigns">
+          <StatCard
+            icon={<WalletIcon />}
+            accent="ios"
+            label="Spend"
+            value={fmtMoney(click.cost)}
+            hint={`${share(ratio(click.cost, totals.cost))} of all spend${clickNames ? ` · ${clickNames}` : ""}`}
+          />
+          <StatCard
+            icon={<MousePointerClickIcon />}
+            accent="others"
+            label="Clicks"
+            value={formatNumber(click.clicks)}
+            hint={`${formatNumber(click.impressions)} impressions`}
+          />
+          <StatCard
+            icon={<WalletIcon />}
+            accent="signups"
+            label="Cost per click"
+            invert
+            value={fmtMoney(ratio(click.cost, click.clicks))}
+            hint={`${money.format(click.cost)} ÷ ${formatNumber(click.clicks)}`}
+          />
+          <StatCard
+            icon={<PercentIcon />}
+            label="CTR"
+            value={pct(ratio(click.clicks, click.impressions))}
+            hint="Clicks ÷ impressions"
+          />
+        </Section>
+      )}
 
       <Card>
         <CardHeader>
@@ -411,11 +467,11 @@ function BreakdownTable({
   );
 }
 
-function Section({ title, children }: { title?: string; children: React.ReactNode }) {
+function Section({ title, cols = 4, children }: { title?: string; cols?: 4 | 5; children: React.ReactNode }) {
   return (
     <section className="space-y-2">
       {title && <h3 className="text-sm font-medium text-muted-foreground">{title}</h3>}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
+      <div className={`grid gap-4 sm:grid-cols-2 ${cols === 5 ? "lg:grid-cols-3 xl:grid-cols-5" : "lg:grid-cols-4"}`}>{children}</div>
     </section>
   );
 }
@@ -443,6 +499,7 @@ function MoneyCard({
   now,
   before,
   format,
+  split,
   ...props
 }: {
   now: number;
@@ -451,8 +508,11 @@ function MoneyCard({
   icon: React.ReactNode;
   accent?: Accent;
   label: string;
+  /** Shown before the previous period, e.g. how the spend splits. */
+  split?: string;
 }) {
-  return <StatCard {...props} value={format(now)} change={change(now, before)} hint={`${format(before)} the period before`} />;
+  const earlier = `${format(before)} the period before`;
+  return <StatCard {...props} value={format(now)} change={change(now, before)} hint={split ? `${split} · ${earlier}` : earlier} />;
 }
 
 const Code = ({ children }: { children: React.ReactNode }) => (
