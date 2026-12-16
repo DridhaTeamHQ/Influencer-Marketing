@@ -18,11 +18,13 @@ import { PlatformSplit } from "@/components/analytics/platform-split";
 import { RangeTabs } from "@/components/analytics/range-tabs";
 import { StatCard } from "@/components/analytics/stat-card";
 import { InfluencerAvatar } from "@/components/influencers/influencer-avatar";
+import { NotesInfo } from "@/components/stores/accuracy-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   conversionRate,
   getDailyClicks,
@@ -38,6 +40,7 @@ import {
 import { formatNumber, OTHERS_LABEL, uniqueVisitors } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import { routes } from "@/lib/routes";
+import { getCampaignDownloads, influencerCampaigns, type StoreDownloads } from "@/lib/stores/influencer-downloads";
 
 const DESCRIPTION = "How every influencer link is performing.";
 
@@ -89,6 +92,19 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
   }
 
   const vsPrev = `vs previous ${days} days`;
+
+  // Store downloads for the leaders, matched by the campaign on their Play / App Store links.
+  const [leaderInfo, campaignDownloads] = await Promise.all([
+    prisma.influencer.findMany({
+      where: { id: { in: leaders.map((r) => r.id) } },
+      select: { id: true, name: true, platform: true, playStoreUrl: true, appStoreUrl: true, link: { select: { code: true } } },
+    }),
+    getCampaignDownloads(),
+  ]);
+  const downloads = new Map(
+    leaderInfo.map((i) => [i.id, i.link ? campaignDownloads.forInfluencer(influencerCampaigns(i, i.link.code)) : null]),
+  );
+  const leaderRows = leaders.map((r) => ({ ...r, downloads: downloads.get(r.id) ?? null }));
 
   return (
     <>
@@ -179,7 +195,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
           </Card>
         </div>
 
-        <Leaderboard rows={leaders} days={days} />
+        <Leaderboard rows={leaderRows} days={days} />
 
         <div className="grid gap-4 md:grid-cols-2">
           <Card>
@@ -208,7 +224,14 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
   );
 }
 
-function Leaderboard({ rows, days }: { rows: LeaderboardRow[]; days: number }) {
+type LeaderRow = LeaderboardRow & { downloads: StoreDownloads | null };
+
+const DOWNLOADS_NOTES = [
+  "Not real time: Google Play and the App Store report downloads a few days late, so recent days are still missing.",
+  "Counts Play Store + App Store downloads that came through each influencer's own links. Downloads from ads links are counted separately, so the numbers won't match.",
+];
+
+function Leaderboard({ rows, days }: { rows: LeaderRow[]; days: number }) {
   return (
     <Card className="gap-0 pb-0">
       <CardHeader className="pb-4">
@@ -216,7 +239,7 @@ function Leaderboard({ rows, days }: { rows: LeaderboardRow[]; days: number }) {
           <TrophyIcon className="size-4 text-chart-4" />
           Top influencers
         </CardTitle>
-        <CardDescription>Ranked by clicks in the last {days} days</CardDescription>
+        <CardDescription>Ranked by clicks in the last {days} days · downloads all time</CardDescription>
         <CardAction>
           <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={routes.influencers} />}>
             View all
@@ -236,11 +259,13 @@ function Leaderboard({ rows, days }: { rows: LeaderboardRow[]; days: number }) {
               <TableHead>Influencer</TableHead>
               <TableHead className="hidden w-48 md:table-cell">Platform mix</TableHead>
               <TableHead className="text-right">Clicks</TableHead>
-              <TableHead className="hidden text-right sm:table-cell">Android</TableHead>
-              <TableHead className="hidden text-right sm:table-cell">iOS</TableHead>
               <TableHead className="hidden text-right lg:table-cell">Others</TableHead>
-              <TableHead className="text-right">Signups</TableHead>
-              <TableHead className="hidden pr-4 text-right sm:table-cell">Conv.</TableHead>
+              <TableHead className="pr-4 text-right">
+                <span className="inline-flex items-center gap-1.5">
+                  Downloads
+                  <NotesInfo label="About downloads" notes={DOWNLOADS_NOTES} />
+                </span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -261,15 +286,25 @@ function Leaderboard({ rows, days }: { rows: LeaderboardRow[]; days: number }) {
                 <TableCell className="hidden md:table-cell">
                   <MixBar android={r.android} ios={r.ios} others={r.others} />
                 </TableCell>
-                <TableCell className="text-right font-semibold tabular-nums">{formatNumber(r.clicks)}</TableCell>
-                <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatNumber(r.android)}</TableCell>
-                <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatNumber(r.ios)}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={<span />}
+                      className="cursor-default underline decoration-muted-foreground/40 decoration-dotted underline-offset-4"
+                    >
+                      {formatNumber(r.clicks)}
+                    </TooltipTrigger>
+                    <TooltipContent className="flex-col items-start gap-0.5 font-normal tabular-nums">
+                      <span>Android {formatNumber(r.android)}</span>
+                      <span>iOS {formatNumber(r.ios)}</span>
+                    </TooltipContent>
+                  </Tooltip>
+                </TableCell>
                 <TableCell className="hidden text-right text-muted-foreground tabular-nums lg:table-cell">
                   {formatNumber(r.others)}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{formatNumber(r.signups)}</TableCell>
-                <TableCell className="hidden pr-4 text-right text-muted-foreground tabular-nums sm:table-cell">
-                  {conversionRate(r.signups, r.clicks) ?? "—"}
+                <TableCell className="pr-4 text-right tabular-nums">
+                  <DownloadsCell downloads={r.downloads} hasClicks={r.clicks > 0} />
                 </TableCell>
               </TableRow>
             ))}
@@ -277,6 +312,26 @@ function Leaderboard({ rows, days }: { rows: LeaderboardRow[]; days: number }) {
         </Table>
       )}
     </Card>
+  );
+}
+
+/** Store downloads from the influencer's campaign; hover for Play Store (Android) and App Store (iOS). */
+function DownloadsCell({ downloads, hasClicks }: { downloads: StoreDownloads | null; hasClicks: boolean }) {
+  // The stores only name a campaign once it has enough installs, so "not found" with clicks is low volume, not zero.
+  const missing = hasClicks ? "Low volume" : "—";
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span />}
+        className="cursor-default underline decoration-muted-foreground/40 decoration-dotted underline-offset-4"
+      >
+        {downloads?.found ? formatNumber(downloads.total) : <span className="text-muted-foreground">{missing}</span>}
+      </TooltipTrigger>
+      <TooltipContent className="flex-col items-start gap-0.5 tabular-nums">
+        <span>Android {downloads?.playFound ? formatNumber(downloads.play) : missing}</span>
+        <span>iOS {downloads?.appleFound ? formatNumber(downloads.apple) : missing}</span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
