@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { DownloadIcon, EyeIcon, MousePointerClickIcon, PercentIcon, WalletIcon } from "lucide-react";
+import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
@@ -9,11 +10,10 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { CHANNEL_LABELS } from "@/lib/ads/google-ads";
-import { getAdsOverview, type AdsOverviewData, type OverviewDay, type PlatformKey, type PlatformSummary, type Totals } from "@/lib/ads/overview";
-import { percentChange } from "@/lib/analytics";
+import { getAdsOverview, type AdsOverviewData, type OverviewCampaign, type PlatformSummary } from "@/lib/ads/overview";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
 import { ADS_RANGE_KEYS, ADS_RANGE_LABELS, type StoreRange } from "@/lib/stores/range";
@@ -31,7 +31,6 @@ const ratio = (a: number | null | undefined, b: number | null | undefined) => (a
 const pct = (r: number | null) => (r === null ? "—" : `${(r * 100).toFixed(2)}%`);
 /** A share of spend, rounded: cards stay short (the tables keep two decimals). */
 const share = (r: number | null) => (r === null ? "—" : `${Math.round(r * 100)}%`);
-const change = (now: number | null, before: number | null) => (now !== null && before ? percentChange(now, before) : undefined);
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
 const money = (n: number | null) => (n === null ? "—" : inr.format(n));
 /** Google can split one install between ads, so its counts can have decimals. */
@@ -57,38 +56,38 @@ export function AdsOverviewSkeleton() {
   );
 }
 
-export async function AdsOverview({ range }: { range: StoreRange }) {
+/** Spend on one kind of campaign for a platform's day: install campaigns, or everything else (clicks). */
+const kindSpend = (day: { spend: number; installSpend: number | null } | undefined, view: CampaignKind) => {
+  if (!day || day.installSpend === null) return null;
+  return view === "installs" ? day.installSpend : Math.max(0, day.spend - day.installSpend);
+};
+
+export async function AdsOverview({ range, view }: { range: StoreRange; view: CampaignKind }) {
   await connection();
   const [o, allowance] = await Promise.all([getAdsOverview(range, channelLabel), allAdsFetchAllowance()]);
-  const { totals, prev, included, counted } = o;
-  const names = included.map((p) => p.label).join(" + ") || "No platform";
+  const { included } = o;
   const notes = platformNotes(o.platforms, range);
-  const countedDays = o.days.filter((d) => d.installSpend !== null && d.installs !== null);
-  const countedBy = (key: "metaInstalls" | "googleInstalls") => countedDays.reduce((s, d) => s + (d[key] ?? 0), 0);
+
   // Campaigns split by kind: install campaigns (Meta App-install, Google App) count installs; clicks
   // campaigns (Meta Traffic, Google Performance Max / Search) buy clicks to our tracked links.
+  // The two are kept apart: nothing on this page adds one kind to the other.
   const clickIds = new Set(included.flatMap((p) => p.leftOut.map((x) => `${p.key}:${x.id}`)));
   const isClicks = (c: { platform: string; id: string }) => clickIds.has(`${c.platform}:${c.id}`);
-  const clickCampaigns = o.campaigns.filter(isClicks);
-  const clicksOf = (key: PlatformKey) => clickCampaigns.filter((c) => c.platform === key);
-  const sumOf = (list: { spend: number; clicks: number }[]) => ({
-    spend: list.reduce((t, c) => t + c.spend, 0),
-    clicks: list.reduce((t, c) => t + c.clicks, 0),
+  const campaigns = o.campaigns.filter((c) => (view === "clicks" ? isClicks(c) : !isClicks(c)));
+
+  // Each day's spend on this kind of campaign, per platform.
+  const days = o.days.map((d) => {
+    const meta = kindSpend(included.find((p) => p.key === "meta")?.days.get(d.date), view);
+    const google = kindSpend(included.find((p) => p.key === "google")?.days.get(d.date), view);
+    const parts = included.map((p) => (p.key === "meta" ? meta : google));
+    return { ...d, meta, google, kindSpend: parts.some((x) => x === null) ? null : parts.reduce<number>((s, x) => s + (x ?? 0), 0) };
   });
-  const clickTotals = sumOf(clickCampaigns);
-  const clickPlatforms = included.filter((p) => p.leftOut.length);
-  const short = (p: PlatformSummary) => (p.key === "meta" ? "Meta" : "Google");
-  const installPlatforms = included.filter((p) => p.installs);
-  const installSpendHint = `${installPlatforms.map((p) => `${short(p)} ${inr.format(p.installs!.spend)}`).join(" + ")} = ${inr.format(
-    counted.spend,
-  )} ÷ ${installs(counted.installs)} installs`;
+  const active = (d: (typeof days)[number]) =>
+    Boolean(d.kindSpend || d.meta || d.google || (view === "installs" && (d.installs || d.metaInstalls || d.googleInstalls)));
+  const first = days.findIndex(active);
+  const shownDays = first === -1 ? [] : days.slice(first);
   const metaOn = included.some((p) => p.key === "meta");
   const googleOn = included.some((p) => p.key === "google");
-
-  // Leading days before any ad ran (the range starts on Jan 1) would fill the table with zeros.
-  const active = (d: OverviewDay) => Boolean(d.spend || d.meta || d.google || d.installs || d.metaInstalls || d.googleInstalls);
-  const first = o.days.findIndex(active);
-  const shownDays = first === -1 ? [] : o.days.slice(first);
 
   return (
     <div className="space-y-6">
@@ -109,197 +108,28 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
           {shortDate(range.from)} – {shortDate(range.to)}
           <span className="ml-2 text-sm font-normal text-muted-foreground">{range.days} days</span>
         </h2>
-        <StoreRangeFilter range={range} basePath={routes.ads} params={{ platform: "overview" }} keys={ADS_RANGE_KEYS} labels={ADS_RANGE_LABELS} />
+        <StoreRangeFilter range={range} basePath={routes.ads} params={{ platform: "overview", view }} keys={ADS_RANGE_KEYS} labels={ADS_RANGE_LABELS} />
       </div>
 
-      {/* <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-        Every number here comes straight from Meta and Google, added together. Installs are each platform’s own count: the installs
-        it can link to its own ads (Meta’s “App installs”, Google’s installs of our app). So the total can differ from what the
-        stores show. Cost per install only counts spend on campaigns that count installs: Meta counts installs for its App-install
-        campaigns only, and Google for its App campaigns only, so spend on clicks / traffic campaigns (Meta Traffic, Google Performance
-        Max) stays in total spend but not in cost per install.
-      </p> */}
+      <CampaignKindTabs platform="overview" range={range} view={view} />
 
-      <Section title="Spend" cols={3}>
-        <StatCard
-          icon={<WalletIcon />}
-          accent="ios"
-          label="Total spend"
-          value={money(totals?.spend ?? null)}
-          change={change(totals?.spend ?? null, prev?.spend ?? null)}
-          hint={totals ? names : "No ad platform is connected"}
-        />
-        {o.platforms.map((p) => (
-          <StatCard
-            key={p.key}
-            icon={<WalletIcon />}
-            accent={p.key === "meta" ? "others" : "android"}
-            label={p.label}
-            value={money(p.totals?.spend ?? null)}
-            change={change(p.totals?.spend ?? null, p.prev?.spend ?? null)}
-            hint={p.missing ?? `${share(ratio(p.totals?.spend, totals?.spend))} of spend${p.updatedAt ? ` · updated ${timeAgo(p.updatedAt)}` : ""}`}
-          />
-        ))}
-      </Section>
-
-      <div className="space-y-4">
-        <Section title="Install campaigns" cols={3} highlight={{ icon: <DownloadIcon />, tone: "border-chart-2 text-chart-2" }}>
-          <Tip lines={installPlatforms.map((p) => `${p.label}: ${inr.format(p.installs!.spend)}`)}>
-            <StatCard
-              icon={<WalletIcon />}
-              accent="ios"
-              label="Spend"
-              value={money(counted.spend)}
-              hint={`${share(ratio(counted.spend, totals?.spend))} of all spend`}
-            />
-          </Tip>
-          {installPlatforms.map((p) => (
-            <StatCard
-              key={p.key}
-              icon={<WalletIcon />}
-              accent={p.key === "meta" ? "others" : "android"}
-              label={`${short(p)} spend`}
-              value={money(p.installs!.spend)}
-              hint={`${share(ratio(p.installs!.spend, counted.spend))} of install spend`}
-            />
-          ))}
-        </Section>
-        <Section>
-          <StatCard
-            icon={<DownloadIcon />}
-            accent="signups"
-            label="Total installs"
-            value={counted.through ? installs(counted.installs) : "—"}
-            hint={
-              counted.through
-                ? [metaOn && `${installs(countedBy("metaInstalls"))} Meta`, googleOn && `${installs(countedBy("googleInstalls"))} Google`]
-                    .filter(Boolean)
-                    .join(" + ")
-                : "No install counts yet"
-            }
-          />
-          {o.platforms.map((p) => (
-            <StatCard
-              key={p.key}
-              icon={<DownloadIcon />}
-              accent={p.key === "meta" ? "others" : "android"}
-              label={`${p.label} installs`}
-              value={installs(p.installs?.count ?? null)}
-              hint={
-                p.missing ??
-                (p.installs ? `${money(p.installs.costPerInstall)} CPI · ${short(p)}’s own count` : "No install count for these days yet")
-              }
-            />
-          ))}
-          <Tip lines={counted.through ? [installSpendHint] : []}>
-            <StatCard
-              icon={<WalletIcon />}
-              accent="signups"
-              label="Cost per install"
-              invert
-              value={money(counted.costPerInstall)}
-              hint={counted.through ? `${inr.format(counted.spend)} ÷ ${installs(counted.installs)}` : "No install counts yet"}
-            />
-          </Tip>
-        </Section>
-      </div>
-
-      {clickPlatforms.length > 0 && (
-        <Section title="Clicks campaigns" cols={5} highlight={{ icon: <MousePointerClickIcon />, tone: "border-chart-1 text-chart-1" }}>
-          <Tip lines={clickPlatforms.map((p) => `${p.label}: ${inr.format(sumOf(clicksOf(p.key)).spend)}`)}>
-            <StatCard
-              icon={<WalletIcon />}
-              accent="ios"
-              label="Spend"
-              value={money(clickTotals.spend)}
-              hint={`${share(ratio(clickTotals.spend, totals?.spend))} of all spend`}
-            />
-          </Tip>
-          {clickPlatforms.map((p) => {
-            const t = sumOf(clicksOf(p.key));
-            return (
-              <Tip key={p.key} lines={p.leftOut.map((x) => `${x.name}: ${inr.format(x.spend)}`)}>
-                <StatCard
-                  icon={<MousePointerClickIcon />}
-                  accent={p.key === "meta" ? "others" : "android"}
-                  label={short(p)}
-                  value={money(t.spend)}
-                  hint={`${formatNumber(t.clicks)} clicks · ${money(ratio(t.spend, t.clicks))} CPC`}
-                />
-              </Tip>
-            );
-          })}
-          <StatCard
-            icon={<MousePointerClickIcon />}
-            accent="signups"
-            label="Clicks"
-            value={formatNumber(clickTotals.clicks)}
-            hint={clickPlatforms.map((p) => `${formatNumber(sumOf(clicksOf(p.key)).clicks)} ${short(p)}`).join(" + ")}
-          />
-          <StatCard
-            icon={<WalletIcon />}
-            accent="signups"
-            label="Cost per click"
-            invert
-            value={money(ratio(clickTotals.spend, clickTotals.clicks))}
-            hint={`${inr.format(clickTotals.spend)} ÷ ${formatNumber(clickTotals.clicks)}`}
-          />
-        </Section>
-      )}
-
-      <Section title="What the ads did">
-        <BySplit platforms={included} value={(t) => formatNumber(t.impressions)}>
-          <StatCard
-            icon={<EyeIcon />}
-            accent="android"
-            label="Impressions"
-            value={totals ? formatNumber(totals.impressions) : "—"}
-            change={change(totals?.impressions ?? null, prev?.impressions ?? null)}
-            hint="Times the ads were shown"
-          />
-        </BySplit>
-        <BySplit platforms={included} value={(t) => formatNumber(t.clicks)}>
-          <StatCard
-            icon={<MousePointerClickIcon />}
-            accent="others"
-            label="Ad clicks"
-            value={totals ? formatNumber(totals.clicks) : "—"}
-            change={change(totals?.clicks ?? null, prev?.clicks ?? null)}
-            hint={[metaOn && "Meta link clicks", googleOn && "Google clicks"].filter(Boolean).join(" + ") || undefined}
-          />
-        </BySplit>
-        <BySplit platforms={included} value={(t) => pct(ratio(t.clicks, t.impressions))}>
-          <StatCard
-            icon={<PercentIcon />}
-            label="CTR"
-            value={pct(ratio(totals?.clicks, totals?.impressions))}
-            change={change(ratio(totals?.clicks, totals?.impressions), ratio(prev?.clicks, prev?.impressions))}
-            hint="Clicks ÷ impressions"
-          />
-        </BySplit>
-        <BySplit platforms={included} value={(t) => money(ratio(t.spend, t.clicks))}>
-          <StatCard
-            icon={<MousePointerClickIcon />}
-            label="Average cost per click"
-            invert
-            value={money(ratio(totals?.spend, totals?.clicks))}
-            change={change(ratio(totals?.spend, totals?.clicks), ratio(prev?.spend, prev?.clicks))}
-            hint="Spend ÷ clicks"
-          />
-        </BySplit>
-      </Section>
+      {view === "installs" ? <InstallStats o={o} campaigns={campaigns} /> : <ClickStats o={o} campaigns={campaigns} />}
 
       <Card>
         <CardHeader>
-          <CardTitle>Spend and installs</CardTitle>
-          <CardDescription>Spend per day by platform, and the installs each platform counts for that day.</CardDescription>
+          <CardTitle>{view === "installs" ? "Install spend and installs" : "Clicks spend"}</CardTitle>
+          <CardDescription>
+            {view === "installs"
+              ? "Spend per day on install campaigns by platform, and the installs each platform counts for that day."
+              : "Spend per day on clicks campaigns by platform."}
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          {totals && totals.spend > 0 ? (
+          {days.some((d) => d.kindSpend || d.meta || d.google) ? (
             <SpendChart
-              data={o.days.map((d) => ({
+              data={days.map((d) => ({
                 date: d.date,
-                spend: d.spend ?? 0,
+                spend: d.kindSpend ?? 0,
                 meta: d.meta,
                 google: d.google,
                 metaInstalls: d.metaInstalls,
@@ -307,7 +137,7 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
               }))}
               currency="INR"
               bars={included.map((p) => ({ key: p.key, label: `${p.label} spend` }))}
-              lines={included.map((p) => ({ key: `${p.key}Installs`, label: `${p.label} installs` }))}
+              lines={view === "installs" ? included.map((p) => ({ key: `${p.key}Installs`, label: `${p.label} installs` })) : []}
             />
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">No spend in these dates</p>
@@ -315,19 +145,25 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
         </CardContent>
       </Card>
 
-      <PlatformTable o={o} />
-
       <Card>
         <CardHeader>
-          <CardTitle>Campaigns</CardTitle>
+          <CardTitle>{view === "installs" ? "Install campaigns" : "Clicks campaigns"}</CardTitle>
           <CardDescription>
-            Every campaign that ran in these dates, on both platforms, most spent first. Installs are each platform’s own count for
-            the campaign. CPI (spend ÷ installs) is for install campaigns only; CPC is spend ÷ clicks.
+            {view === "installs"
+              ? "Every install campaign that ran in these dates, most spent first. Installs are each platform’s own count; CPI is spend ÷ installs."
+              : "Every clicks campaign that ran in these dates, most spent first. CPC is spend ÷ clicks."}
             {included.some((p) => p.campaignsPartial) ? " Meta’s campaign numbers don’t cover every day yet." : ""}
           </CardDescription>
+          <CardAction className="space-y-0.5 text-right text-sm">
+            {included.map((p) => (
+              <p key={p.key} className="tabular-nums">
+                <span className="text-muted-foreground">{p.label}:</span> {dataUpTo(p)}
+              </p>
+            ))}
+          </CardAction>
         </CardHeader>
         <CardContent className="px-0">
-          {o.campaigns.length ? (
+          {campaigns.length ? (
             <Table>
               <TableHeader>
                 <TableRow>
@@ -337,13 +173,18 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
                   <TableHead className="text-right">Impressions</TableHead>
                   <TableHead className="text-right">Clicks</TableHead>
                   <TableHead className="text-right">CTR</TableHead>
-                  <TableHead className="text-right">Installs</TableHead>
-                  <TableHead className="text-right">CPI</TableHead>
-                  <TableHead className="pr-6 text-right">CPC</TableHead>
+                  {view === "installs" ? (
+                    <>
+                      <TableHead className="text-right">Installs</TableHead>
+                      <TableHead className="pr-6 text-right">CPI</TableHead>
+                    </>
+                  ) : (
+                    <TableHead className="pr-6 text-right">CPC</TableHead>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {o.campaigns.map((c) => (
+                {campaigns.map((c) => (
                   <TableRow key={`${c.platform}:${c.id}`}>
                     <TableCell className="max-w-72 pl-6">
                       <div className="flex items-center gap-2">
@@ -365,16 +206,22 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
                     <Num value={formatNumber(c.impressions)} />
                     <Num value={formatNumber(c.clicks)} />
                     <Num value={pct(ratio(c.clicks, c.impressions))} />
-                    {/* Clicks campaigns aren’t meant to bring installs, so they show no install numbers. */}
-                    <Num value={isClicks(c) ? "—" : installs(c.installs)} muted={isClicks(c)} />
-                    <Num value={isClicks(c) ? "—" : money(ratio(c.spend, c.installs))} muted={isClicks(c)} />
-                    <Num value={money(ratio(c.spend, c.clicks))} last />
+                    {view === "installs" ? (
+                      <>
+                        <Num value={installs(c.installs)} muted={c.installs === null} />
+                        <Num value={money(ratio(c.spend, c.installs))} last />
+                      </>
+                    ) : (
+                      <Num value={money(ratio(c.spend, c.clicks))} last />
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           ) : (
-            <p className="py-10 text-center text-sm text-muted-foreground">No campaigns ran in these dates</p>
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              No {view === "installs" ? "install" : "clicks"} campaigns ran in these dates
+            </p>
           )}
         </CardContent>
       </Card>
@@ -383,8 +230,8 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
         <CardHeader>
           <CardTitle>Day by day</CardTitle>
           <CardDescription>
-            Newest first, from the first day with spend or installs. “—” means that platform has no numbers for the day yet. Cost
-            per install divides only the spend on campaigns that count installs, so it leaves out Meta Traffic spend.
+            Newest first, from the first day with {view === "installs" ? "install spend or installs" : "clicks spend"}. “—” means that
+            platform has no numbers for the day yet.
           </CardDescription>
         </CardHeader>
         <CardContent className="max-h-[32rem] overflow-y-auto px-0">
@@ -395,11 +242,15 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
                   <TableHead className="pl-6">Day</TableHead>
                   {metaOn && <TableHead className="text-right">Meta spend</TableHead>}
                   {googleOn && <TableHead className="text-right">Google spend</TableHead>}
-                  <TableHead className="text-right">Total spend</TableHead>
-                  {metaOn && <TableHead className="text-right">Meta installs</TableHead>}
-                  {googleOn && <TableHead className="text-right">Google installs</TableHead>}
-                  <TableHead className="text-right">Total installs</TableHead>
-                  <TableHead className="pr-6 text-right">Cost per install</TableHead>
+                  <TableHead className={`text-right${view === "clicks" ? " pr-6" : ""}`}>Total spend</TableHead>
+                  {view === "installs" && (
+                    <>
+                      {metaOn && <TableHead className="text-right">Meta installs</TableHead>}
+                      {googleOn && <TableHead className="text-right">Google installs</TableHead>}
+                      <TableHead className="text-right">Total installs</TableHead>
+                      <TableHead className="pr-6 text-right">Cost per install</TableHead>
+                    </>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -408,20 +259,159 @@ export async function AdsOverview({ range }: { range: StoreRange }) {
                     <TableCell className="pl-6 whitespace-nowrap">{shortDate(d.date)}</TableCell>
                     {metaOn && <Num value={money(d.meta)} muted={d.meta === null} />}
                     {googleOn && <Num value={money(d.google)} muted={d.google === null} />}
-                    <Num value={money(d.spend)} muted={d.spend === null} />
-                    {metaOn && <Num value={installs(d.metaInstalls)} muted={d.metaInstalls === null} />}
-                    {googleOn && <Num value={installs(d.googleInstalls)} muted={d.googleInstalls === null} />}
-                    <Num value={installs(d.installs)} muted={d.installs === null} />
-                    <Num value={money(ratio(d.installSpend, d.installs))} muted={d.installSpend === null || !d.installs} last />
+                    <Num value={money(d.kindSpend)} muted={d.kindSpend === null} last={view === "clicks"} />
+                    {view === "installs" && (
+                      <>
+                        {metaOn && <Num value={installs(d.metaInstalls)} muted={d.metaInstalls === null} />}
+                        {googleOn && <Num value={installs(d.googleInstalls)} muted={d.googleInstalls === null} />}
+                        <Num value={installs(d.installs)} muted={d.installs === null} />
+                        <Num value={money(ratio(d.installSpend, d.installs))} muted={d.installSpend === null || !d.installs} last />
+                      </>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           ) : (
-            <p className="py-10 text-center text-sm text-muted-foreground">No ad activity in these dates</p>
+            <p className="py-10 text-center text-sm text-muted-foreground">No {view === "installs" ? "install" : "clicks"} ad activity in these dates</p>
           )}
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+const short = (p: PlatformSummary) => (p.key === "meta" ? "Meta" : "Google");
+const sumOf = (list: OverviewCampaign[]) => ({
+  spend: list.reduce((t, c) => t + c.spend, 0),
+  impressions: list.reduce((t, c) => t + c.impressions, 0),
+  clicks: list.reduce((t, c) => t + c.clicks, 0),
+});
+
+/** Install campaigns only: their spend, the installs they brought, and cost per install. */
+function InstallStats({ o, campaigns }: { o: AdsOverviewData; campaigns: OverviewCampaign[] }) {
+  const { included, counted } = o;
+  const installPlatforms = included.filter((p) => p.installs);
+  const countedDays = o.days.filter((d) => d.installSpend !== null && d.installs !== null);
+  const countedBy = (key: "metaInstalls" | "googleInstalls") => countedDays.reduce((s, d) => s + (d[key] ?? 0), 0);
+  const reach = sumOf(campaigns);
+  const installSpendHint = `${installPlatforms.map((p) => `${short(p)} ${inr.format(p.installs!.spend)}`).join(" + ")} = ${inr.format(
+    counted.spend,
+  )} ÷ ${installs(counted.installs)} installs`;
+  return (
+    <div className="space-y-4">
+      <Section title="Spend" cols={3}>
+        <Tip lines={installPlatforms.map((p) => `${p.label}: ${inr.format(p.installs!.spend)}`)}>
+          <StatCard icon={<WalletIcon />} accent="ios" label="Install spend" value={money(counted.spend)} hint={installPlatforms.map(short).join(" + ") || "No install campaigns"} />
+        </Tip>
+        {installPlatforms.map((p) => (
+          <StatCard
+            key={p.key}
+            icon={<WalletIcon />}
+            accent={p.key === "meta" ? "others" : "android"}
+            label={`${short(p)} spend`}
+            value={money(p.installs!.spend)}
+            hint={`${share(ratio(p.installs!.spend, counted.spend))} of install spend${p.updatedAt ? ` · updated ${timeAgo(p.updatedAt)}` : ""}`}
+          />
+        ))}
+      </Section>
+      <Section title="Installs">
+        <StatCard
+          icon={<DownloadIcon />}
+          accent="signups"
+          label="Total installs"
+          value={counted.through ? installs(counted.installs) : "—"}
+          hint={
+            counted.through
+              ? installPlatforms.map((p) => `${installs(countedBy(p.key === "meta" ? "metaInstalls" : "googleInstalls"))} ${short(p)}`).join(" + ")
+              : "No install counts yet"
+          }
+        />
+        {o.platforms.map((p) => (
+          <StatCard
+            key={p.key}
+            icon={<DownloadIcon />}
+            accent={p.key === "meta" ? "others" : "android"}
+            label={`${p.label} installs`}
+            value={installs(p.installs?.count ?? null)}
+            hint={p.missing ?? (p.installs ? `${money(p.installs.costPerInstall)} CPI · ${short(p)}’s own count` : "No install count for these days yet")}
+          />
+        ))}
+        <Tip lines={counted.through ? [installSpendHint] : []}>
+          <StatCard
+            icon={<WalletIcon />}
+            accent="signups"
+            label="Cost per install"
+            invert
+            value={money(counted.costPerInstall)}
+            hint={counted.through ? `${inr.format(counted.spend)} ÷ ${installs(counted.installs)}` : "No install counts yet"}
+          />
+        </Tip>
+      </Section>
+      <Section title="What the install ads did" cols={3}>
+        <StatCard icon={<EyeIcon />} accent="android" label="Impressions" value={formatNumber(reach.impressions)} hint="Times the install ads were shown" />
+        <StatCard icon={<MousePointerClickIcon />} accent="others" label="Clicks" value={formatNumber(reach.clicks)} hint="Clicks on the install ads" />
+        <StatCard icon={<PercentIcon />} label="CTR" value={pct(ratio(reach.clicks, reach.impressions))} hint="Clicks ÷ impressions" />
+      </Section>
+    </div>
+  );
+}
+
+/** Clicks campaigns only: their spend, the clicks they bought, and cost per click. */
+function ClickStats({ o, campaigns }: { o: AdsOverviewData; campaigns: OverviewCampaign[] }) {
+  const platforms = o.included.filter((p) => campaigns.some((c) => c.platform === p.key));
+  const of = (p: PlatformSummary) => sumOf(campaigns.filter((c) => c.platform === p.key));
+  const t = sumOf(campaigns);
+  return (
+    <div className="space-y-4">
+      <Section title="Spend" cols={3}>
+        <Tip lines={platforms.map((p) => `${p.label}: ${inr.format(of(p).spend)}`)}>
+          <StatCard icon={<WalletIcon />} accent="ios" label="Clicks spend" value={money(t.spend)} hint={platforms.map(short).join(" + ") || "No clicks campaigns"} />
+        </Tip>
+        {platforms.map((p) => (
+          <Tip key={p.key} lines={p.leftOut.map((x) => `${x.name}: ${inr.format(x.spend)}`)}>
+            <StatCard
+              icon={<WalletIcon />}
+              accent={p.key === "meta" ? "others" : "android"}
+              label={`${short(p)} spend`}
+              value={money(of(p).spend)}
+              hint={`${share(ratio(of(p).spend, t.spend))} of clicks spend${p.updatedAt ? ` · updated ${timeAgo(p.updatedAt)}` : ""}`}
+            />
+          </Tip>
+        ))}
+      </Section>
+      <Section title="Clicks">
+        <StatCard
+          icon={<MousePointerClickIcon />}
+          accent="signups"
+          label="Total clicks"
+          value={formatNumber(t.clicks)}
+          hint={platforms.map((p) => `${formatNumber(of(p).clicks)} ${short(p)}`).join(" + ") || undefined}
+        />
+        {platforms.map((p) => (
+          <StatCard
+            key={p.key}
+            icon={<MousePointerClickIcon />}
+            accent={p.key === "meta" ? "others" : "android"}
+            label={`${p.label} clicks`}
+            value={formatNumber(of(p).clicks)}
+            hint={`${money(ratio(of(p).spend, of(p).clicks))} CPC`}
+          />
+        ))}
+        <StatCard
+          icon={<WalletIcon />}
+          accent="signups"
+          label="Cost per click"
+          invert
+          value={money(ratio(t.spend, t.clicks))}
+          hint={`${inr.format(t.spend)} ÷ ${formatNumber(t.clicks)}`}
+        />
+      </Section>
+      <Section title="What the clicks ads did" cols={3}>
+        <StatCard icon={<EyeIcon />} accent="android" label="Impressions" value={formatNumber(t.impressions)} hint="Times the clicks ads were shown" />
+        <StatCard icon={<PercentIcon />} label="CTR" value={pct(ratio(t.clicks, t.impressions))} hint="Clicks ÷ impressions" />
+        <StatCard icon={<EyeIcon />} label="Cost per 1,000 impressions" invert value={money(ratio(t.spend, t.impressions / 1000))} hint="Spend ÷ impressions × 1,000" />
+      </Section>
     </div>
   );
 }
@@ -456,102 +446,11 @@ function dataUpTo(p: PlatformSummary) {
   if (!p.through) return "—";
   return p.updatedAt && istDay(p.updatedAt) === p.through ? istDateTime(p.updatedAt) : shortDate(p.through);
 }
-
-function PlatformTable({ o }: { o: AdsOverviewData }) {
-  const rows = o.platforms.filter((p) => p.totals);
-  const { totals, counted } = o;
-  if (!rows.length || !totals) return null;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Platforms side by side</CardTitle>
-        <CardDescription>Each platform’s own numbers. Clicks are Meta’s link clicks and Google’s clicks.</CardDescription>
-        <CardAction className="space-y-0.5 text-right text-sm">
-          {rows.map((p) => (
-            <p key={p.key} className="tabular-nums">
-              <span className="text-muted-foreground">{p.label}:</span> {dataUpTo(p)}
-            </p>
-          ))}
-        </CardAction>
-      </CardHeader>
-      <CardContent className="px-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="pl-6">Platform</TableHead>
-              <TableHead className="text-right">Spent</TableHead>
-              <TableHead className="text-right">Share</TableHead>
-              <TableHead className="text-right">Impressions</TableHead>
-              <TableHead className="text-right">Clicks</TableHead>
-              <TableHead className="text-right">CTR</TableHead>
-              <TableHead className="text-right">Avg. CPC</TableHead>
-              <TableHead className="text-right">Installs</TableHead>
-              <TableHead className="pr-6 text-right">Cost per install</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((p) => {
-              const t = p.totals!;
-              return (
-                <TableRow key={p.key}>
-                  <TableCell className="pl-6 font-medium">{p.label}</TableCell>
-                  <Num value={inr.format(t.spend)} />
-                  <Num value={pct(ratio(t.spend, totals.spend))} />
-                  <Num value={formatNumber(t.impressions)} />
-                  <Num value={formatNumber(t.clicks)} />
-                  <Num value={pct(ratio(t.clicks, t.impressions))} />
-                  <Num value={money(ratio(t.spend, t.clicks))} />
-                  <Num value={installs(p.installs?.count ?? null)} muted={!p.installs} />
-                  <Num value={money(p.installs?.costPerInstall ?? null)} muted={!p.installs?.costPerInstall} last />
-                </TableRow>
-              );
-            })}
-          </TableBody>
-          {rows.length > 1 && (
-            <TableFooter>
-              <TableRow>
-                <TableCell className="pl-6 font-medium">Total</TableCell>
-                <Num value={inr.format(totals.spend)} />
-                <Num value="100.00%" />
-                <Num value={formatNumber(totals.impressions)} />
-                <Num value={formatNumber(totals.clicks)} />
-                <Num value={pct(ratio(totals.clicks, totals.impressions))} />
-                <Num value={money(ratio(totals.spend, totals.clicks))} />
-                <Num value={counted.through ? installs(counted.installs) : "—"} muted={!counted.through} />
-                <Num value={money(counted.costPerInstall)} muted={counted.costPerInstall === null} last />
-              </TableRow>
-            </TableFooter>
-          )}
-        </Table>
-      </CardContent>
-    </Card>
-  );
-}
-
 function Num({ value, muted = false, last = false }: { value: string; muted?: boolean; last?: boolean }) {
   return (
     <TableCell className={`text-right tabular-nums whitespace-nowrap${last ? " pr-6" : ""}${muted ? " text-muted-foreground" : ""}`}>
       {value}
     </TableCell>
-  );
-}
-
-/** A stat card that shows each platform's own number on hover. */
-function BySplit({ platforms, value, children }: { platforms: PlatformSummary[]; value: (t: Totals) => string; children: React.ReactNode }) {
-  const rows = platforms.filter((p) => p.totals);
-  if (!rows.length) return children;
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<div className="cursor-default" />}>{children}</TooltipTrigger>
-      <TooltipContent className="min-w-44 flex-col items-stretch gap-1">
-        {rows.map((p) => (
-          <div key={p.key} className="flex justify-between gap-6">
-            <span>{p.label}</span>
-            <span className="font-medium tabular-nums">{value(p.totals!)}</span>
-          </div>
-        ))}
-      </TooltipContent>
-    </Tooltip>
   );
 }
 

@@ -47,6 +47,8 @@ export function SpendChart({
   const last = data.findLastIndex(active);
   const shown = first === -1 ? data : data.slice(first, last + 1);
   const trimmed = shown.length < data.length;
+  // Few days: wide bars and a dot on each day, so the lines read as day values, not a curve.
+  const dots = shown.length <= 31;
   return (
     <div className="space-y-2">
       {trimmed && shown.length > 0 && (
@@ -55,7 +57,7 @@ export function SpendChart({
         </p>
       )}
       <ChartContainer config={config} className="aspect-auto h-72 w-full">
-        <ComposedChart data={shown} margin={{ left: 0, right: 0, top: 8 }}>
+        <ComposedChart data={shown} margin={{ left: 0, right: 0, top: 8 }} barCategoryGap="22%">
           <CartesianGrid vertical={false} />
           <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={shortDate} />
           <YAxis yAxisId="spend" tickLine={false} axisLine={false} width={56} tickFormatter={(v: number) => money.format(v)} />
@@ -85,7 +87,7 @@ export function SpendChart({
               stackId="spend"
               fill={`var(--color-${bar.key})`}
               radius={i === bars.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
-              maxBarSize={20}
+              maxBarSize={72}
             />
           ))}
           {lines.map((line) => (
@@ -96,7 +98,8 @@ export function SpendChart({
               type="monotone"
               stroke={`var(--color-${line.key})`}
               strokeWidth={2}
-              dot={false}
+              dot={dots ? { r: 3, fill: `var(--color-${line.key})`, strokeWidth: 0 } : false}
+              activeDot={{ r: 5 }}
               connectNulls={false}
             />
           ))}

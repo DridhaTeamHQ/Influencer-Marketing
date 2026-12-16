@@ -241,7 +241,7 @@ async function readMetaCampaignInstalls(range: StoreRange): Promise<[string, num
 }
 
 // Cached in Redis; see lib/cache.ts.
-const loadMetaCampaignInstalls = cached("ads-overview:metaCampaignInstalls:v2", readMetaCampaignInstalls, { tags: ["ads"], ttl: ADS_TTL });
+export const loadMetaCampaignInstalls = cached("ads-overview:metaCampaignInstalls:v2", readMetaCampaignInstalls, { tags: ["ads"], ttl: ADS_TTL });
 
 // Cached in Redis; see lib/cache.ts.
 export const loadMetaInstallDays = cached("ads-overview:metaInstallDays", readMetaInstallDays, { tags: ["ads"], ttl: ADS_TTL });

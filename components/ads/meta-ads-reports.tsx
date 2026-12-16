@@ -27,12 +27,14 @@ function displayNumber(value: string | undefined, formatter = number) {
   return value == null || !Number.isFinite(Number(value)) ? "—" : formatter.format(Number(value));
 }
 
-export function MetaAdsReports({ range, report, currency }: {
+export function MetaAdsReports({ range, report, view, currency }: {
   range: StoreRange;
   report?: MetaAdsReportKey;
+  /** The campaign-kind tab, kept when a report opens. */
+  view: string;
   currency: string;
 }) {
-  const query = new URLSearchParams({ platform: "meta" });
+  const query = new URLSearchParams({ platform: "meta", view });
   if (range.key === "custom") {
     query.set("from", range.from);
     query.set("to", range.to);
