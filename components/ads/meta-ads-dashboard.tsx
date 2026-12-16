@@ -9,6 +9,7 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
+import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { MetaAdsReports } from "@/components/ads/meta-ads-reports";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
@@ -39,6 +40,7 @@ import {
   loadMetaAds,
   type MetaAdsReportKey,
 } from "@/lib/ads/meta-ads";
+import { loadCampaignStates } from "@/lib/ads/campaign-status";
 import { loadMetaCampaignInstalls, loadMetaInstallDays, loadMetaInstallSpend } from "@/lib/ads/overview";
 import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
 import { formatNumber, timeAgo } from "@/lib/format";
@@ -153,13 +155,15 @@ export async function MetaAdsDashboard({
 
   // Only Meta's own numbers here. App-install campaigns vs the rest (Traffic...), by campaign
   // objective; each tab shows one kind and never adds the other to it.
-  const [metaInstallDays, installSpend, campaignInstalls] = await Promise.all([
+  const [metaInstallDays, installSpend, campaignInstalls, states] = await Promise.all([
     loadMetaInstallDays(range).catch(() => null),
     loadMetaInstallSpend(range).catch(() => null),
     loadMetaCampaignInstalls(range).catch(() => null),
+    // Active or paused right now, as Meta says.
+    loadCampaignStates().then((s) => s.meta, () => null),
   ]);
-  const trafficIds = new Set(installSpend?.leftOut.map((c) => c.id) ?? []);
-  const list = campaigns.filter((c) => trafficIds.has(c.id) === (view === "clicks"));
+  const clickIds = new Set(installSpend?.clickIds ?? []);
+  const list = campaigns.filter((c) => clickIds.has(c.id) === (view === "clicks") && Boolean(c.spend || c.impressions || c.linkClicks));
   const t = {
     spend: list.reduce((s, c) => s + c.spend, 0),
     impressions: list.reduce((s, c) => s + c.impressions, 0),
@@ -169,8 +173,19 @@ export async function MetaAdsDashboard({
   const installsByDay = new Map(metaInstallDays ?? []);
   const installSpendByDay = new Map(installSpend?.days ?? []);
   const appInstalls = metaInstallDays ? metaInstallDays.reduce((s, [, n]) => s + n, 0) : null;
-  // Install spend on the days Meta's install count covers: what cost per install divides.
   const installSpendTotal = installSpend ? installSpend.days.reduce((s, [, n]) => s + n, 0) : null;
+  // Cost per install looks only at days with both install spend and Meta's install count, like the
+  // Overview. Without campaign types every campaign counts as an install campaign.
+  const matched = installSpend ? daily.filter((d) => installSpendByDay.has(d.date) && installsByDay.has(d.date)) : [];
+  const cpi = installSpend
+    ? {
+        spend: matched.reduce((s, d) => s + (installSpendByDay.get(d.date) ?? 0), 0),
+        installs: matched.reduce((s, d) => s + (installsByDay.get(d.date) ?? 0), 0),
+      }
+    : { spend: t.spend, installs: appInstalls ?? 0 };
+  // Installs Meta credits to clicks campaigns (none so far). Its daily count is for the whole account,
+  // so they can't be left out of the install numbers: say so instead.
+  const strayInstalls = campaigns.filter((c) => clickIds.has(c.id)).reduce((s, c) => s + (installsByCampaign.get(c.id) ?? 0), 0);
 
   const days = daily.map((d) => {
     const inst = installSpendByDay.get(d.date) ?? null;
@@ -249,6 +264,14 @@ export async function MetaAdsDashboard({
 
       <CampaignKindTabs platform="meta" range={range} view={view} extra={report ? { report } : undefined} />
 
+      {strayInstalls > 0 && (
+        <p role="status" className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+          {view === "installs"
+            ? `The install count includes ${formatNumber(strayInstalls)} installs Meta credits to clicks campaigns: Meta gives installs per day only for the whole account.`
+            : `Meta credits ${formatNumber(strayInstalls)} installs to these clicks campaigns. Its daily install count can’t leave them out, so they’re also in the Install campaigns tab.`}
+        </p>
+      )}
+
       {view === "installs" ? (
         <>
           <Section title="Spend and installs">
@@ -271,8 +294,8 @@ export async function MetaAdsDashboard({
               accent="signups"
               label="Cost per install"
               invert
-              value={fmtMoney(ratio(installSpendTotal ?? t.spend, appInstalls))}
-              hint={appInstalls ? `${money.format(installSpendTotal ?? t.spend)} ÷ ${formatNumber(appInstalls)}` : "No installs yet"}
+              value={fmtMoney(ratio(cpi.spend, cpi.installs))}
+              hint={cpi.installs ? `${money.format(cpi.spend)} ÷ ${formatNumber(cpi.installs)}` : "No installs yet"}
             />
           </Section>
           <Section title="What the install ads did">
@@ -353,7 +376,10 @@ export async function MetaAdsDashboard({
 
       <Card>
         <CardHeader>
-          <CardTitle>{view === "installs" ? "Install campaigns" : "Clicks campaigns"}</CardTitle>
+          <CardTitle className="flex flex-wrap items-baseline gap-x-2">
+            {view === "installs" ? "Install campaigns" : "Clicks campaigns"}
+            <span className="text-sm font-normal text-muted-foreground">{stateSummary(list.map((c) => states?.[c.id]))}</span>
+          </CardTitle>
           <CardDescription>
             {loaded.campaignsPartial
               ? "Campaign coverage is incomplete for these dates. Showing available saved rows."
@@ -386,8 +412,13 @@ export async function MetaAdsDashboard({
                   const inst = campaignInstalls ? (installsByCampaign.get(c.id) ?? 0) : null;
                   return (
                     <TableRow key={c.id}>
-                      <TableCell className="max-w-72 truncate pl-6 font-medium" title={c.name}>
-                        {c.name}
+                      <TableCell className="max-w-72 pl-6">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-medium" title={c.name}>
+                            {c.name}
+                          </span>
+                          <CampaignStateBadge state={states?.[c.id]} />
+                        </div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{money.format(c.spend)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>

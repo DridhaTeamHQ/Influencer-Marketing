@@ -9,6 +9,7 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
+import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
@@ -30,6 +31,7 @@ import {
   type GoogleAdsReport,
   type GoogleBreakdown,
 } from "@/lib/ads/google-ads";
+import { loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
 import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
@@ -76,8 +78,9 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
   let loaded: Awaited<ReturnType<typeof loadGoogleAds>>;
   // Fetch now syncs Meta and Google together, so both show the same moment.
   const allowance = await allAdsFetchAllowance();
+  let states: Record<string, CampaignState> | null;
   try {
-    loaded = await loadGoogleAds(range);
+    [loaded, { google: states }] = await Promise.all([loadGoogleAds(range), loadCampaignStates()]);
   } catch (e) {
     return <SetupNeeded error={errorMessage(e)} />;
   }
@@ -86,18 +89,23 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
   const { account, daily, campaigns, networks, cities, assetGroups } = loaded.data;
   const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: account.currency, maximumFractionDigits: 2 });
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
-  const list = campaigns.filter((c) => (c.channel === APP_CHANNEL) === (view === "installs"));
+  // Google also lists campaigns that did nothing in these dates (paused ones), with zeros: not shown.
+  const list = campaigns.filter(
+    (c) => (c.channel === APP_CHANNEL) === (view === "installs") && Boolean(c.cost || c.impressions || c.clicks || c.installs),
+  );
   const t = {
     cost: list.reduce((s, c) => s + c.cost, 0),
     clicks: list.reduce((s, c) => s + c.clicks, 0),
     impressions: list.reduce((s, c) => s + c.impressions, 0),
     installs: list.reduce((s, c) => s + c.installs, 0),
   };
+  // Installs are the App campaigns' own: any Google credits to clicks campaigns stay out of them.
   const days = daily.map((d) => ({
     date: d.date,
     spend: view === "installs" ? d.appCost : Math.max(0, d.cost - d.appCost),
-    installs: d.installs,
+    installs: d.appCampaignInstalls,
   }));
+  const strayInstalls = campaigns.filter((c) => c.channel !== APP_CHANNEL).reduce((s, c) => s + c.installs, 0);
   const first = days.findIndex((d) => d.spend || (view === "installs" && d.installs));
   const shownDays = first === -1 ? [] : days.slice(first);
   const kindName = view === "installs" ? "install" : "clicks";
@@ -133,6 +141,12 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
       </div>
 
       <CampaignKindTabs platform="google" range={range} view={view} extra={report ? { report } : undefined} />
+
+      {view === "clicks" && strayInstalls > 0 && (
+        <p role="status" className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+          Google credits {conv.format(strayInstalls)} installs to these clicks campaigns. They aren’t counted in the Install campaigns tab.
+        </p>
+      )}
 
       {view === "installs" ? (
         <>
@@ -212,11 +226,14 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
 
       <Card>
         <CardHeader>
-          <CardTitle>{view === "installs" ? "Install campaigns" : "Clicks campaigns"}</CardTitle>
+          <CardTitle className="flex flex-wrap items-baseline gap-x-2">
+            {view === "installs" ? "Install campaigns" : "Clicks campaigns"}
+            <span className="text-sm font-normal text-muted-foreground">{stateSummary(list.map((c) => states?.[c.id]))}</span>
+          </CardTitle>
           <CardDescription>{view === "installs" ? "App campaigns" : "Clicks campaigns"} that ran in these dates, most spent first.</CardDescription>
         </CardHeader>
         <CardContent className="px-0">
-          <CampaignsTable campaigns={list} money={money} view={view} />
+          <CampaignsTable campaigns={list} money={money} view={view} states={states} />
         </CardContent>
       </Card>
 
@@ -346,7 +363,18 @@ function GoogleReports({
   );
 }
 
-function CampaignsTable({ campaigns, money, view }: { campaigns: GoogleAdsReport["campaigns"]; money: Intl.NumberFormat; view: CampaignKind }) {
+function CampaignsTable({
+  campaigns,
+  money,
+  view,
+  states,
+}: {
+  campaigns: GoogleAdsReport["campaigns"];
+  money: Intl.NumberFormat;
+  view: CampaignKind;
+  /** Live status by campaign ID; null when Google couldn't be asked. */
+  states: Record<string, CampaignState> | null;
+}) {
   if (!campaigns.length) {
     return <p className="py-10 text-center text-sm text-muted-foreground">No {view === "installs" ? "install" : "clicks"} campaigns ran in these dates</p>;
   }
@@ -379,11 +407,7 @@ function CampaignsTable({ campaigns, money, view }: { campaigns: GoogleAdsReport
                 <span className="truncate font-medium" title={c.name}>
                   {c.name}
                 </span>
-                {c.status && c.status !== "ENABLED" && (
-                  <Badge variant="outline" className="shrink-0">
-                    {titleCase(c.status)}
-                  </Badge>
-                )}
+                <CampaignStateBadge state={states?.[c.id]} />
               </div>
             </TableCell>
             <TableCell className="text-muted-foreground">{CHANNEL_LABELS[c.channel] ?? titleCase(c.channel || "—")}</TableCell>

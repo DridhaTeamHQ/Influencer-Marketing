@@ -1,4 +1,5 @@
 import { cached, ADS_TTL } from "@/lib/cache";
+import { loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
 import { APP_CHANNEL, googleAdsMissingEnv, loadGoogleAds } from "@/lib/ads/google-ads";
 import { createMetaAdsClient, metaAdsAccountId, type MetaAdsRow } from "@/lib/ads/meta-ads-api";
 import { loadMetaAds } from "@/lib/ads/meta-ads";
@@ -12,8 +13,8 @@ import { errorMessage } from "@/lib/stores/shared";
  * The Ads Overview: Meta Ads and Google Ads added together, all from the platforms' own reports.
  *
  * Spend, impressions, clicks and installs are each platform's own numbers, never changed, only added
- * up. Installs are what each platform credits to its ads: Meta's "App installs" and Google's installs
- * of our app (all conversions). Cost per install only looks at days both platforms have numbers for,
+ * up. Installs are what each platform credits to its install campaigns: Meta's "App installs" and
+ * Google's installs of our app from its App campaigns. Cost per install only looks at days both platforms have numbers for,
  * and only at spend on campaigns that count installs: Meta counts them for App-install campaigns
  * only, so spend on its other campaigns (Traffic) is left out of cost per install, not of spend.
  */
@@ -26,13 +27,18 @@ export type Totals = { spend: number; impressions: number; clicks: number };
 /** `installSpend`: the part of spend on campaigns that count installs; null when not known for the day. */
 type Day = Totals & { installs: number | null; installSpend: number | null };
 
-/** `installs`: the platform's own count for the campaign; null when it isn't saved yet. */
+/**
+ * `installs`: the platform's own count for the campaign; null when it isn't saved yet.
+ * `kind`: install campaigns (Meta App-install objective, Google App) or clicks campaigns (the rest).
+ */
 export type OverviewCampaign = Totals & {
   platform: PlatformKey;
+  kind: "installs" | "clicks";
   id: string;
   name: string;
   type: string | null;
-  status: string | null;
+  /** Running or not right now, as the platform says; null when it couldn't be read. */
+  state: CampaignState | null;
   installs: number | null;
 };
 
@@ -161,7 +167,9 @@ async function readMetaInstallSpend(range: StoreRange) {
   const accountId = metaAdsAccountId();
   const state = await readMetaAdsSyncState(accountId);
   const coverage = state.coverage.campaigns;
-  if (!coverage) return { days: [] as [string, number][], leftOut: [] as { id: string; name: string; spend: number }[], unknown: 0 };
+  if (!coverage) {
+    return { days: [] as [string, number][], leftOut: [] as { id: string; name: string; spend: number }[], clickIds: [] as string[], unknown: 0 };
+  }
   const rows = await readMetaAdsDays(accountId, "campaigns", range);
   const ids = [...new Set(rows.map((r) => r.campaign_id).filter((id): id is string => Boolean(id)))];
   const objectives = await metaObjectives(accountId, ids);
@@ -185,12 +193,14 @@ async function readMetaInstallSpend(range: StoreRange) {
       .filter((date) => date >= coverage.from && date <= coverage.to)
       .map((date): [string, number] => [date, byDay.get(date) ?? 0]),
     leftOut: [...leftOut.values()].filter((c) => c.spend > 0).sort((a, b) => b.spend - a.spend),
+    /** Every campaign in these dates whose objective isn't an install one, spend or not: the clicks campaigns. */
+    clickIds: ids.filter((id) => !counts(id)),
     unknown: ids.filter((id) => !objectives[id]).length,
   };
 }
 
 // Cached in Redis; see lib/cache.ts.
-export const loadMetaInstallSpend = cached("ads-overview:metaInstallSpend:v2", readMetaInstallSpend, { tags: ["ads"], ttl: ADS_TTL });
+export const loadMetaInstallSpend = cached("ads-overview:metaInstallSpend:v3", readMetaInstallSpend, { tags: ["ads"], ttl: ADS_TTL });
 
 /** Meta's own install count on a day's account row: "App installs" in Ads Manager. */
 function metaInstalls(row: MetaAdsRow) {
@@ -273,6 +283,7 @@ async function metaSummary(range: StoreRange): Promise<PlatformSummary> {
   const installsByCampaign = campaignInstalls && new Map(campaignInstalls);
   const installsByDay = new Map(installDays);
   const installSpendByDay = new Map(installSpend.days);
+  const clickIds = new Set(installSpend.clickIds);
   const days = new Map(
     daily.map((d) => [
       d.date,
@@ -300,10 +311,11 @@ async function metaSummary(range: StoreRange): Promise<PlatformSummary> {
     unknownCampaigns: installSpend.unknown,
     campaigns: campaigns.map((c) => ({
       platform: "meta",
+      kind: clickIds.has(c.id) ? "clicks" : "installs",
       id: c.id,
       name: c.name,
       type: null,
-      status: null,
+      state: null,
       spend: c.spend,
       impressions: c.impressions,
       clicks: c.linkClicks,
@@ -327,8 +339,12 @@ async function googleSummary(range: StoreRange, channelLabel: (channel: string) 
 
   const days = new Map(
     // Only App campaigns are install campaigns; the rest (Performance Max "Clicks", Search...) buys
-    // clicks to the /r/google link, like Meta's Traffic campaigns, so it stays out of cost per install.
-    daily.map((d) => [d.date, { spend: d.cost, impressions: d.impressions, clicks: d.clicks, installs: d.installs, installSpend: d.appCost }]),
+    // clicks to the /r/google link, like Meta's Traffic campaigns, so neither its spend nor any
+    // installs Google credits to it count towards installs or cost per install.
+    daily.map((d) => [
+      d.date,
+      { spend: d.cost, impressions: d.impressions, clicks: d.clicks, installs: d.appCampaignInstalls, installSpend: d.appCost },
+    ]),
   );
   const leftOut = campaigns
     .filter((c) => c.channel !== APP_CHANNEL && c.cost > 0)
@@ -349,10 +365,11 @@ async function googleSummary(range: StoreRange, channelLabel: (channel: string) 
     unknownCampaigns: 0,
     campaigns: campaigns.map((c) => ({
       platform: "google",
+      kind: c.channel === APP_CHANNEL ? "installs" : "clicks",
       id: c.id,
       name: c.name,
       type: channelLabel(c.channel),
-      status: c.status && c.status !== "ENABLED" ? c.status : null,
+      state: null,
       spend: c.cost,
       impressions: c.impressions,
       clicks: c.clicks,
@@ -380,7 +397,7 @@ const addTotals = (list: Totals[]): Totals =>
   });
 
 export async function getAdsOverview(range: StoreRange, channelLabel: (channel: string) => string): Promise<AdsOverviewData> {
-  const [meta, google] = await Promise.all([metaSummary(range), googleSummary(range, channelLabel)]);
+  const [meta, google, states] = await Promise.all([metaSummary(range), googleSummary(range, channelLabel), loadCampaignStates()]);
   const platforms = [meta, google];
   const included = platforms.filter((p) => !p.missing);
   const dayOf = (key: PlatformKey, date: string) => included.find((p) => p.key === key)?.days.get(date) ?? null;
@@ -421,6 +438,9 @@ export async function getAdsOverview(range: StoreRange, channelLabel: (channel: 
       costPerInstall: countedInstalls ? countedSpend / countedInstalls : null,
       through: counted.at(-1)?.date ?? null,
     },
-    campaigns: included.flatMap((p) => p.campaigns).sort((a, b) => b.spend - a.spend || b.impressions - a.impressions),
+    campaigns: included
+      .flatMap((p) => p.campaigns)
+      .map((c) => ({ ...c, state: states[c.platform]?.[c.id] ?? null }))
+      .sort((a, b) => b.spend - a.spend || b.impressions - a.impressions),
   };
 }

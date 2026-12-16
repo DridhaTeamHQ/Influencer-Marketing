@@ -1,19 +1,19 @@
 import { connection } from "next/server";
 import { DownloadIcon, EyeIcon, MousePointerClickIcon, PercentIcon, WalletIcon } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
+import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { FetchNowButton } from "@/components/social/fetch-now-button";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { CHANNEL_LABELS } from "@/lib/ads/google-ads";
-import { getAdsOverview, type AdsOverviewData, type OverviewCampaign, type PlatformSummary } from "@/lib/ads/overview";
+import { getAdsOverview, type AdsOverviewData, type OverviewCampaign, type PlatformKey, type PlatformSummary } from "@/lib/ads/overview";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
 import { ADS_RANGE_KEYS, ADS_RANGE_LABELS, type StoreRange } from "@/lib/stores/range";
@@ -70,10 +70,11 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
 
   // Campaigns split by kind: install campaigns (Meta App-install, Google App) count installs; clicks
   // campaigns (Meta Traffic, Google Performance Max / Search) buy clicks to our tracked links.
-  // The two are kept apart: nothing on this page adds one kind to the other.
-  const clickIds = new Set(included.flatMap((p) => p.leftOut.map((x) => `${p.key}:${x.id}`)));
-  const isClicks = (c: { platform: string; id: string }) => clickIds.has(`${c.platform}:${c.id}`);
-  const campaigns = o.campaigns.filter((c) => (view === "clicks" ? isClicks(c) : !isClicks(c)));
+  // The two are kept apart: nothing on this page adds one kind to the other. A campaign with nothing
+  // in these dates (Google lists paused ones with zeros) isn't shown.
+  const ran = (c: OverviewCampaign) => Boolean(c.spend || c.impressions || c.clicks || c.installs);
+  const campaigns = o.campaigns.filter((c) => c.kind === view && ran(c));
+  const kindNotes = strayInstallNotes(o.campaigns, view);
 
   // Each day's spend on this kind of campaign, per platform.
   const days = o.days.map((d) => {
@@ -113,6 +114,14 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
 
       <CampaignKindTabs platform="overview" range={range} view={view} />
 
+      {kindNotes.length > 0 && (
+        <div role="status" className="space-y-1 rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+          {kindNotes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      )}
+
       {view === "installs" ? <InstallStats o={o} campaigns={campaigns} /> : <ClickStats o={o} campaigns={campaigns} />}
 
       <Card>
@@ -147,7 +156,10 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
 
       <Card>
         <CardHeader>
-          <CardTitle>{view === "installs" ? "Install campaigns" : "Clicks campaigns"}</CardTitle>
+          <CardTitle className="flex flex-wrap items-baseline gap-x-2">
+            {view === "installs" ? "Install campaigns" : "Clicks campaigns"}
+            <span className="text-sm font-normal text-muted-foreground">{stateSummary(campaigns.map((c) => c.state))}</span>
+          </CardTitle>
           <CardDescription>
             {view === "installs"
               ? "Every install campaign that ran in these dates, most spent first. Installs are each platform’s own count; CPI is spend ÷ installs."
@@ -191,11 +203,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
                         <span className="truncate font-medium" title={c.name}>
                           {c.name}
                         </span>
-                        {c.status && (
-                          <Badge variant="outline" className="shrink-0">
-                            {titleCase(c.status)}
-                          </Badge>
-                        )}
+                        <CampaignStateBadge state={c.state} />
                       </div>
                     </TableCell>
                     <TableCell className="text-muted-foreground">
@@ -282,6 +290,34 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
 }
 
 const short = (p: PlatformSummary) => (p.key === "meta" ? "Meta" : "Google");
+
+/**
+ * Installs a platform credits to clicks campaigns (none so far), said out loud rather than added in
+ * silently. Google's are left out of the install numbers; Meta's daily count is for the whole account,
+ * so it can't leave them out.
+ */
+function strayInstallNotes(campaigns: OverviewCampaign[], view: CampaignKind) {
+  const stray = (key: PlatformKey) =>
+    campaigns.filter((c) => c.platform === key && c.kind === "clicks").reduce((s, c) => s + (c.installs ?? 0), 0);
+  const meta = stray("meta");
+  const google = stray("google");
+  const notes: string[] = [];
+  if (meta) {
+    notes.push(
+      view === "installs"
+        ? `Meta’s install count includes ${installs(meta)} installs it credits to clicks campaigns: Meta gives installs per day only for the whole account.`
+        : `Meta credits ${installs(meta)} installs to these clicks campaigns. Its daily install count can’t leave them out, so they’re also in the Install campaigns tab.`,
+    );
+  }
+  if (google && view === "clicks") {
+    notes.push(`Google credits ${installs(google)} installs to these clicks campaigns. They aren’t counted in the Install campaigns tab.`);
+  }
+  return notes;
+}
+
+/** What "clicks" means for the platforms in a list: Meta counts link clicks. */
+const clicksMeaning = (list: OverviewCampaign[]) =>
+  [...new Set(list.map((c) => c.platform))].map((k) => (k === "meta" ? "Meta link clicks" : "Google clicks")).join(" + ");
 const sumOf = (list: OverviewCampaign[]) => ({
   spend: list.reduce((t, c) => t + c.spend, 0),
   impressions: list.reduce((t, c) => t + c.impressions, 0),
@@ -350,7 +386,7 @@ function InstallStats({ o, campaigns }: { o: AdsOverviewData; campaigns: Overvie
       </Section>
       <Section title="What the install ads did" cols={3}>
         <StatCard icon={<EyeIcon />} accent="android" label="Impressions" value={formatNumber(reach.impressions)} hint="Times the install ads were shown" />
-        <StatCard icon={<MousePointerClickIcon />} accent="others" label="Clicks" value={formatNumber(reach.clicks)} hint="Clicks on the install ads" />
+        <StatCard icon={<MousePointerClickIcon />} accent="others" label="Clicks" value={formatNumber(reach.clicks)} hint={clicksMeaning(campaigns) || "Clicks on the install ads"} />
         <StatCard icon={<PercentIcon />} label="CTR" value={pct(ratio(reach.clicks, reach.impressions))} hint="Clicks ÷ impressions" />
       </Section>
     </div>
@@ -369,7 +405,7 @@ function ClickStats({ o, campaigns }: { o: AdsOverviewData; campaigns: OverviewC
           <StatCard icon={<WalletIcon />} accent="ios" label="Clicks spend" value={money(t.spend)} hint={platforms.map(short).join(" + ") || "No clicks campaigns"} />
         </Tip>
         {platforms.map((p) => (
-          <Tip key={p.key} lines={p.leftOut.map((x) => `${x.name}: ${inr.format(x.spend)}`)}>
+          <Tip key={p.key} lines={campaigns.filter((c) => c.platform === p.key).map((c) => `${c.name}: ${inr.format(c.spend)}`)}>
             <StatCard
               icon={<WalletIcon />}
               accent={p.key === "meta" ? "others" : "android"}
@@ -424,7 +460,7 @@ function platformNotes(platforms: PlatformSummary[], range: StoreRange) {
     else {
       if (p.stale) notes.push(`Showing saved ${p.label} numbers from ${p.updatedAt ? timeAgo(p.updatedAt) : "earlier"}: the latest read didn’t work.`);
       if (p.unknownCampaigns) {
-        notes.push(`Couldn’t read the type of ${p.unknownCampaigns} ${p.label} campaign(s) yet, so their spend still counts in cost per install.`);
+        notes.push(`Couldn’t read the type of ${p.unknownCampaigns} ${p.label} campaign(s) yet, so they show under Install campaigns for now.`);
       }
       if (p.through && p.through < range.to) {
         notes.push(`${p.label} is saved up to ${shortDate(p.through)}, so later days have no total or cost per install until it syncs.`);

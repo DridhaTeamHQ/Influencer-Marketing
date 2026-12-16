@@ -152,6 +152,13 @@ export function createMetaAdsClient(accountId: string, token: string) {
       url.searchParams.set("fields", "objective");
       return (await request<{ objective?: string }>(url)).objective ?? "";
     },
+    /** Every campaign's delivery status right now (ACTIVE, PAUSED, ARCHIVED...) and end time, read live. */
+    async campaignStatuses() {
+      const url = new URL(`${accountUrl}/campaigns`);
+      url.search = new URLSearchParams({ fields: "id,effective_status,stop_time", limit: "500" }).toString();
+      const page = await request<{ data?: { id: string; effective_status?: string; stop_time?: string }[] }>(url);
+      return page.data ?? [];
+    },
     /** Installs per campaign over the whole range (one row per campaign), read live. */
     campaignInstallTotals(dates: MetaAdsDates) {
       return insights({ ...dailyQueries.campaignInstalls, time_range: JSON.stringify({ since: dates.from, until: dates.to }) });

@@ -1,0 +1,85 @@
+import { cached, ADS_TTL } from "@/lib/cache";
+import { googleAdsMissingEnv, readGoogleCampaignStatuses } from "@/lib/ads/google-ads";
+import { createMetaAdsClient, metaAdsAccountId } from "@/lib/ads/meta-ads-api";
+import { metaAdsMissingEnv, readMetaAdsSyncState } from "@/lib/ads/meta-ads-sync";
+
+/**
+ * Whether each campaign is running right now, as Meta and Google say: read live from their APIs (a
+ * short cache), never typed in. `active`: the platform will spend on it; `label` is what to show;
+ * `detail` is the platform's own wording, for the hover text.
+ */
+export type CampaignState = { active: boolean; label: string; detail?: string };
+
+/** How a state is coloured: running (green), paused or waiting (orange), stopped for good (red). */
+export const stateTone = (s: CampaignState) =>
+  s.active ? "active" : ["Paused", "Pending", "Scheduled"].includes(s.label) ? "paused" : "stopped";
+export type CampaignStates = { meta: Record<string, CampaignState> | null; google: Record<string, CampaignState> | null };
+
+const words = (value: string) => value.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+/** Meta's effective_status: ACTIVE, PAUSED, ARCHIVED, DELETED, IN_PROCESS, WITH_ISSUES. */
+function metaState(status: string, stopTime: string | undefined): CampaignState {
+  if (status === "ACTIVE" && stopTime && Date.parse(stopTime) < Date.now()) return { active: false, label: "Ended", detail: "Its end date has passed" };
+  switch (status) {
+    case "ACTIVE":
+      return { active: true, label: "Active" };
+    case "PAUSED":
+      return { active: false, label: "Paused" };
+    case "IN_PROCESS":
+      return { active: false, label: "Pending", detail: "Meta is still processing a change" };
+    case "WITH_ISSUES":
+      return { active: false, label: "Has issues", detail: "Meta reports a problem that stops delivery" };
+    default:
+      return { active: false, label: words(status || "Unknown") };
+  }
+}
+
+/**
+ * Google's campaign.status (ENABLED, PAUSED, REMOVED), and for enabled campaigns its primary_status:
+ * ELIGIBLE / LIMITED / LEARNING still run; ENDED, PENDING, NOT_ELIGIBLE... don't.
+ */
+function googleState(status: string, primary: string, reasons: string[]): CampaignState {
+  if (status === "PAUSED") return { active: false, label: "Paused" };
+  if (status === "REMOVED") return { active: false, label: "Removed" };
+  const detail = reasons.length ? reasons.map(words).join(", ") : undefined;
+  switch (primary) {
+    case "ELIGIBLE":
+    case "":
+      return { active: true, label: "Active", detail };
+    case "LIMITED":
+      return { active: true, label: "Active · Limited", detail };
+    case "LEARNING":
+      return { active: true, label: "Active · Learning", detail };
+    case "ENDED":
+      return { active: false, label: "Ended", detail };
+    case "PENDING":
+      return { active: false, label: "Scheduled", detail };
+    default:
+      return { active: false, label: words(primary), detail };
+  }
+}
+
+async function readMetaStates() {
+  if (metaAdsMissingEnv().length) return null;
+  const accountId = metaAdsAccountId();
+  // Don't ask Meta while the sync is waiting out a rate limit.
+  if (((await readMetaAdsSyncState(accountId)).retryAt ?? 0) > Date.now()) return null;
+  const rows = await createMetaAdsClient(accountId, process.env.META_ADS_ACCESS_TOKEN!.trim()).campaignStatuses();
+  return Object.fromEntries(rows.map((c) => [c.id, metaState(c.effective_status ?? "", c.stop_time)]));
+}
+
+async function readGoogleStates() {
+  if (googleAdsMissingEnv().length) return null;
+  const rows = await readGoogleCampaignStatuses();
+  return Object.fromEntries(rows.map((c) => [c.id, googleState(c.status, c.primaryStatus, c.reasons)]));
+}
+
+/** Both platforms' campaign states; a platform that can't be read gives null (no badges), not an error. */
+async function readCampaignStates(): Promise<CampaignStates> {
+  const [meta, google] = await Promise.all([readMetaStates().catch(() => null), readGoogleStates().catch(() => null)]);
+  return { meta, google };
+}
+
+// Cached in Redis; see lib/cache.ts. Fetch now (tag "ads") clears it, so a pause shows right away then.
+const STATUS_TTL = Math.min(ADS_TTL, 5 * 60);
+export const loadCampaignStates = cached("ads:campaignStates:v1", readCampaignStates, { tags: ["ads"], ttl: STATUS_TTL });

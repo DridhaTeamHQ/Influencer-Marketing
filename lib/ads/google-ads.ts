@@ -78,7 +78,14 @@ function errorText(body: ApiError, status: number) {
 
 type Row = {
   customer?: { descriptiveName?: string; currencyCode?: string; timeZone?: string; status?: string };
-  campaign?: { id?: string; name?: string; status?: string; advertisingChannelType?: string };
+  campaign?: {
+    id?: string;
+    name?: string;
+    status?: string;
+    advertisingChannelType?: string;
+    primaryStatus?: string;
+    primaryStatusReasons?: string[];
+  };
   conversionAction?: { resourceName?: string; type?: string };
   assetGroup?: { id?: string; name?: string; status?: string };
   geoTargetConstant?: { id?: string; name?: string; canonicalName?: string };
@@ -190,6 +197,20 @@ const sum = (rows: Row[]) =>
     for (const k of Object.keys(out) as (keyof GoogleTotals)[]) out[k] += b[k];
     return out;
   }, ZERO);
+
+/** Every campaign's status right now, read live: campaign.status, and primary_status for enabled ones. */
+export async function readGoogleCampaignStatuses() {
+  const rows = await search(
+    await accessToken(),
+    "SELECT campaign.id, campaign.status, campaign.primary_status, campaign.primary_status_reasons FROM campaign",
+  );
+  return rows.map(({ campaign: c }) => ({
+    id: c?.id ?? "",
+    status: c?.status ?? "",
+    primaryStatus: c?.primaryStatus ?? "",
+    reasons: c?.primaryStatusReasons ?? [],
+  }));
+}
 
 /** Google's customer.status. Anything but ENABLED is shown on the page. */
 export const CUSTOMER_STATUS: Record<string, string> = {
