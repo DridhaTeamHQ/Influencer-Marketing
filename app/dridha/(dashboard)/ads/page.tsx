@@ -4,10 +4,15 @@ import { headers } from "next/headers";
 import { connection } from "next/server";
 import { AdsOverview, AdsOverviewSkeleton } from "@/components/ads/ads-overview";
 import { parseCampaignKind } from "@/components/ads/campaign-kind-tabs";
-import { GoogleAdsDashboard, GoogleAdsDashboardSkeleton, parseGoogleAdsReport } from "@/components/ads/google-ads-dashboard";
+import {
+  GoogleAdsDashboard,
+  GoogleAdsDashboardSkeleton,
+  parseGoogleAdsReport,
+} from "@/components/ads/google-ads-dashboard";
 import { MetaAdsDashboard, MetaAdsDashboardSkeleton } from "@/components/ads/meta-ads-dashboard";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
+import { PendingNav } from "@/components/pending-nav";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parseMetaAdsReport } from "@/lib/ads/meta-ads";
 import { routes } from "@/lib/routes";
@@ -40,35 +45,41 @@ async function AdsView({ searchParams }: Pick<PageProps<"/dridha/ads">, "searchP
   const view = parseCampaignKind(params.view);
   // The ad accounts report in India time, so "today" is India's date.
   // Old links say range=current; it's the same dates as "all" now (Jan 1 to today).
-  const range = parseStoreRange(params.range === "current" ? { ...params, range: "all" } : params, indiaToday(), ADS_RANGE_OPTIONS);
+  const range = parseStoreRange(
+    params.range === "current" ? { ...params, range: "all" } : params,
+    indiaToday(),
+    ADS_RANGE_OPTIONS,
+  );
   // Installs come from the store reports: copy new ones after this response if they're stale.
   syncStaleStoresLater((await headers()).get("x-vercel-oidc-token"));
 
   return (
     <>
-      <ButtonGroup aria-label="Ad platform" className="mb-4">
-        {platforms.map(({ key, label }) => {
-          const query = new URLSearchParams({ platform: key, view });
-          if (range.key === "custom") {
-            query.set("from", range.from);
-            query.set("to", range.to);
-          } else {
-            query.set("range", range.key);
-          }
-          return (
-            <Button
-              key={key}
-              size="sm"
-              variant={key === platform ? "secondary" : "outline"}
-              nativeButton={false}
-              render={<Link href={`${routes.ads}?${query}`} scroll={false} />}
-              aria-current={key === platform ? "page" : undefined}
-            >
-              {label}
-            </Button>
-          );
-        })}
-      </ButtonGroup>
+      <PendingNav className="mb-4">
+        <ButtonGroup aria-label="Ad platform">
+          {platforms.map(({ key, label }) => {
+            const query = new URLSearchParams({ platform: key, view });
+            if (range.key === "custom") {
+              query.set("from", range.from);
+              query.set("to", range.to);
+            } else {
+              query.set("range", range.key);
+            }
+            return (
+              <Button
+                key={key}
+                size="sm"
+                variant={key === platform ? "secondary" : "outline"}
+                nativeButton={false}
+                render={<Link href={`${routes.ads}?${query}`} scroll={false} />}
+                aria-current={key === platform ? "page" : undefined}
+              >
+                {label}
+              </Button>
+            );
+          })}
+        </ButtonGroup>
+      </PendingNav>
       {platform === "overview" ? (
         <Suspense key="overview" fallback={<AdsOverviewSkeleton />}>
           <AdsOverview range={range} view={view} />

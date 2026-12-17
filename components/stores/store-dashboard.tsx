@@ -1,14 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { after, connection } from "next/server";
-import {
-  DownloadIcon,
-  RotateCcwIcon,
-  SigmaIcon,
-  SmartphoneIcon,
-  Trash2Icon,
-  UsersIcon,
-} from "lucide-react";
+import { DownloadIcon, RotateCcwIcon, SigmaIcon, SmartphoneIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { AccuracyInfo, NotesInfo } from "@/components/stores/accuracy-badge";
@@ -16,6 +9,7 @@ import { RankingCard } from "@/components/stores/ranking-card";
 import { BreakdownChart } from "@/components/stores/breakdown-chart";
 import { DailyTrendChart } from "@/components/stores/daily-trend-chart";
 import { StoreChart, type ChartStore } from "@/components/stores/store-chart";
+import { PendingNav } from "@/components/pending-nav";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { SyncButton } from "@/components/stores/sync-button";
 import { Badge } from "@/components/ui/badge";
@@ -135,7 +129,12 @@ const viewHref = (view: StoreView, range: StoreRange) =>
   `${routes.stores}?${new URLSearchParams({ ...(view !== "all" && { store: view }), ...rangeParams(range) })}`;
 
 const shortDate = (day: string) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 
 export function StoreDashboardSkeleton() {
   return (
@@ -158,20 +157,22 @@ export function StoreDashboardSkeleton() {
 
 function StoreFilter({ view, range }: { view: StoreView; range: StoreRange }) {
   return (
-    <ButtonGroup aria-label="Store">
-      {(Object.keys(VIEWS) as StoreView[]).map((key) => (
-        <Button
-          key={key}
-          size="sm"
-          variant={key === view ? "secondary" : "outline"}
-          nativeButton={false}
-          render={<Link href={viewHref(key, range)} scroll={false} />}
-          aria-current={key === view ? "page" : undefined}
-        >
-          {VIEWS[key].label}
-        </Button>
-      ))}
-    </ButtonGroup>
+    <PendingNav>
+      <ButtonGroup aria-label="Store">
+        {(Object.keys(VIEWS) as StoreView[]).map((key) => (
+          <Button
+            key={key}
+            size="sm"
+            variant={key === view ? "secondary" : "outline"}
+            nativeButton={false}
+            render={<Link href={viewHref(key, range)} scroll={false} />}
+            aria-current={key === view ? "page" : undefined}
+          >
+            {VIEWS[key].label}
+          </Button>
+        ))}
+      </ButtonGroup>
+    </PendingNav>
   );
 }
 
@@ -188,7 +189,10 @@ export async function StoreDashboard({
   const overall = view === "all";
   const filter = <StoreFilter view={view} range={range} />;
 
-  const missing = config.stores.map((store) => ({ store, env: missingEnvFor(store) }));
+  const missing = config.stores.map((store) => ({
+    store,
+    env: missingEnvFor(store),
+  }));
   const stores = missing.filter((m) => !m.env.length).map((m) => m.store);
   if (!stores.length) return <SetupNeeded config={config} missing={missing} filter={filter} />;
 
@@ -235,7 +239,9 @@ export async function StoreDashboard({
     <div className="space-y-6">
       <PageHeader title={config.title} description={config.description}>
         <span className="text-xs text-muted-foreground">
-          {statuses.map((s) => named(s.store, s.syncedAt ? `Synced ${timeAgo(s.syncedAt)}` : "Not synced yet")).join(" · ")}
+          {statuses
+            .map((s) => named(s.store, s.syncedAt ? `Synced ${timeAgo(s.syncedAt)}` : "Not synced yet"))
+            .join(" · ")}
         </span>
         <SyncButton stores={stores} path={routes.stores} />
       </PageHeader>
@@ -314,7 +320,9 @@ export async function StoreDashboard({
             value={formatNumber(totals.downloads + totals.reinstalls)}
             change={percentChange(totals.downloads + totals.reinstalls, prev.downloads + prev.reinstalls)}
             hint={`${formatNumber(totals.downloads)} first-time + ${formatNumber(totals.reinstalls)} reinstalls`}
-            tag={<AccuracyInfo accuracy={worst([accuracy.downloads, accuracy.reinstalls])} reason={reasons.downloads} />}
+            tag={
+              <AccuracyInfo accuracy={worst([accuracy.downloads, accuracy.reinstalls])} reason={reasons.downloads} />
+            }
           />
         ) : (
           <MetricCard
@@ -332,7 +340,16 @@ export async function StoreDashboard({
 
       {referrals && <ReferralSection {...referrals} />}
 
-      {!overall && <RankingCard store={config.title} label={CHART_LABELS[stores[0]!]} sources={CHART_SOURCES[stores[0]!]} ranking={ranking} chart={chart} status={chartStatus} />}
+      {!overall && (
+        <RankingCard
+          store={config.title}
+          label={CHART_LABELS[stores[0]!]}
+          sources={CHART_SOURCES[stores[0]!]}
+          ranking={ranking}
+          chart={chart}
+          status={chartStatus}
+        />
+      )}
 
       <Card>
         <CardHeader>
@@ -370,7 +387,6 @@ export async function StoreDashboard({
     </div>
   );
 }
-
 
 /** Why a card is tagged the way it is, where the general explanation isn't enough. */
 /** Why Apple's Sales reports and its App Analytics screen differ (from Apple's "Differences in reporting tools"). */
@@ -410,7 +426,8 @@ function accuracyReasons(
     reinstalls: "Play Console reinstalls + App Store Connect Sales and Trends redownloads.",
     uninstalls:
       "Play Store uninstalls match Play Console. App Store deletions are partial: Apple leaves out small numbers and recent days.",
-    active: "The Play Store part is Google’s own count; the App Store part is worked out here, so the total is an estimate.",
+    active:
+      "The Play Store part is Google’s own count; the App Store part is worked out here, so the total is an estimate.",
   };
 }
 
@@ -439,7 +456,9 @@ function MetricCard({
 function BreakdownCard({ report }: { report: StoreReport }) {
   const { has } = report;
   // Campaign first (and open by default): it's the tab that ties installs to influencers and ads.
-  const breakdowns = [...report.breakdowns].sort((a, b) => Number(b.key === "utmCampaign") - Number(a.key === "utmCampaign"));
+  const breakdowns = [...report.breakdowns].sort(
+    (a, b) => Number(b.key === "utmCampaign") - Number(a.key === "utmCampaign"),
+  );
   return (
     <Card className="pb-0">
       <Tabs defaultValue={breakdowns[0]!.key} className="gap-0">
@@ -508,11 +527,7 @@ function DailyTable({
         </CardAction>
       </CardHeader>
       <CardContent className="pb-4">
-        <DailyTrendChart
-          data={report.daily}
-          uninstallLabel={uninstallLabel}
-          showUninstalls={has.uninstalls}
-        />
+        <DailyTrendChart data={report.daily} uninstallLabel={uninstallLabel} showUninstalls={has.uninstalls} />
       </CardContent>
       <div className="max-h-[32rem] overflow-y-auto border-t">
         <Table>
@@ -533,8 +548,12 @@ function DailyTable({
                 <TableRow key={r.date}>
                   <TableCell className="pl-6 text-muted-foreground">{shortDate(r.date)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatNumber(r.downloads)}</TableCell>
-                  {has.reinstalls && <TableCell className="text-right tabular-nums">{formatNumber(r.reinstalls)}</TableCell>}
-                  {has.uninstalls && <TableCell className="text-right tabular-nums">{formatNumber(r.uninstalls)}</TableCell>}
+                  {has.reinstalls && (
+                    <TableCell className="text-right tabular-nums">{formatNumber(r.reinstalls)}</TableCell>
+                  )}
+                  {has.uninstalls && (
+                    <TableCell className="text-right tabular-nums">{formatNumber(r.uninstalls)}</TableCell>
+                  )}
                   {has.uninstalls && (
                     <TableCell className={`text-right tabular-nums ${net < 0 ? "text-destructive" : ""}`}>
                       {net > 0 ? "+" : ""}
@@ -606,7 +625,9 @@ function ReferralSection({ points, latest }: { points: ReferralPoint[]; latest: 
               </p>
               <p className="text-2xl font-semibold tabular-nums">
                 {formatNumber(latest.withoutReferral)}
-                <span className="ml-2 text-sm font-normal text-muted-foreground">{percent(latest.withoutReferral)}</span>
+                <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  {percent(latest.withoutReferral)}
+                </span>
               </p>
             </div>
           </div>

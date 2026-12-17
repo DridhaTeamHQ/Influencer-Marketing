@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Input } from "@/components/ui/input";
+import { PendingNav } from "@/components/pending-nav";
 import { cn } from "@/lib/utils";
 import { STORE_PAGE_RANGE_KEYS, STORE_RANGES, type StoreRange, type StoreRangeKey } from "@/lib/stores/range";
 
@@ -28,7 +29,7 @@ export function StoreRangeFilter({
   // Primary border on the pickers when the shown dates came from them.
   const dateClass = cn("h-8 w-auto", custom && "border-primary ring-2 ring-primary/20");
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <PendingNav className="flex-wrap">
       <ButtonGroup aria-label="Date range">
         {keys.map((key) => (
           <Button
@@ -56,6 +57,6 @@ export function StoreRangeFilter({
           Apply
         </Button>
       </form>
-    </div>
+    </PendingNav>
   );
 }
