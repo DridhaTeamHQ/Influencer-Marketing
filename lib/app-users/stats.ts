@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { shiftStoreDay, type StoreRange } from "@/lib/stores/range";
+import { shiftStoreDay } from "@/lib/stores/range";
 
 /** Sign-ups on one India day. */
 export type AppUserDay = {
@@ -48,35 +48,30 @@ async function signupsByDay(from: string, to: string) {
 }
 
 export type AppUserStats = {
-  /** Every day of the range from the first sign-up on, oldest first (days without sign-ups are 0). */
+  /** Every day from the first sign-up up to `today`, oldest first (days without sign-ups are 0). */
   days: AppUserDay[];
   totals: AppUserTotals;
-  previous: AppUserTotals;
   /** All saved users, any date. */
   saved: number;
   /** Newest sign-up saved. */
   latestJoinedAt: Date | null;
 };
 
-export async function getAppUserStats(range: StoreRange): Promise<AppUserStats> {
-  const [current, prev, summary] = await Promise.all([
-    signupsByDay(range.from, range.to),
-    signupsByDay(range.prevFrom, range.prevTo),
-    prisma.appUser.aggregate({ _count: true, _min: { joinedAt: true }, _max: { joinedAt: true } }),
-  ]);
-
-  // Long ranges would start with months of empty days before the app launched.
+/** All time: every sign-up saved, per India day, from the first one up to `today`. */
+export async function getAppUserStats(today: string): Promise<AppUserStats> {
+  const summary = await prisma.appUser.aggregate({ _count: true, _min: { joinedAt: true }, _max: { joinedAt: true } });
   const first = summary._min.joinedAt?.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const start = first && first > range.from ? first : range.from;
   const days: AppUserDay[] = [];
-  for (let day = start; day <= range.to; day = shiftStoreDay(day, 1)) {
-    days.push({ date: day, ...(current.get(day) ?? emptyTotals()) });
+  if (first) {
+    const byDay = await signupsByDay(first, today);
+    for (let day = first; day <= today; day = shiftStoreDay(day, 1)) {
+      days.push({ date: day, ...(byDay.get(day) ?? emptyTotals()) });
+    }
   }
 
   return {
     days,
     totals: addUp(days),
-    previous: addUp([...prev.entries()].map(([date, r]) => ({ date, ...r }))),
     saved: summary._count,
     latestJoinedAt: summary._max.joinedAt,
   };

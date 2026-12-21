@@ -5,33 +5,29 @@ import { SignupsChart } from "@/components/app-users/signups-chart";
 import { AppUsersSyncButton } from "@/components/app-users/sync-button";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
-import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { percentChange } from "@/lib/analytics";
 import { getAppUserStats, type AppUserTotals } from "@/lib/app-users/stats";
 import { appUsersSyncStatus, syncAppUsersIfStale } from "@/lib/app-users/sync";
 import { formatNumber, timeAgo } from "@/lib/format";
-import { routes } from "@/lib/routes";
-import { STORE_PAGE_RANGE_KEYS, parseStoreRange } from "@/lib/stores/range";
 import { indiaToday } from "@/lib/stores/shared";
 
-const DESCRIPTION = "New accounts in the DailyMattr app per day (India time), read from the DailyMattr admin API.";
+const DESCRIPTION = "Every new account in the DailyMattr app, per day (India time), read from the DailyMattr admin API.";
 
 const shortDate = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const weekday = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { weekday: "short", timeZone: "UTC" });
 const share = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : "–");
 
-export default function AppUsersPage(props: PageProps<"/dridha/app-users">) {
+export default function AppUsersPage() {
   return (
     <>
       <PageHeader title="App Users" description={DESCRIPTION}>
         <AppUsersSyncButton />
       </PageHeader>
       <Suspense fallback={<AppUsersSkeleton />}>
-        <AppUsersView searchParams={props.searchParams} />
+        <AppUsersView />
       </Suspense>
     </>
   );
@@ -51,14 +47,14 @@ function AppUsersSkeleton() {
   );
 }
 
-async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users">, "searchParams">) {
-  // Ranges are relative to today, and sign-ups come in during the day, so today is included.
+async function AppUsersView() {
+  // All time up to today; sign-ups come in during the day, so today is included.
   await connection();
-  const range = parseStoreRange(await searchParams, indiaToday(), { defaultKey: "30d", endLagDays: 0 });
+  const today = indiaToday();
   // Picks up the newest sign-ups first when the saved copy is more than a few minutes old.
   await syncAppUsersIfStale();
-  const [stats, sync] = await Promise.all([getAppUserStats(range), appUsersSyncStatus()]);
-  const { days, totals: t, previous: p } = stats;
+  const [stats, sync] = await Promise.all([getAppUserStats(today), appUsersSyncStatus()]);
+  const { days, totals: t } = stats;
   const failed = sync.error && (!sync.syncedAt || (sync.errorAt && sync.errorAt > sync.syncedAt)) ? sync.error : null;
   const syncError = failed && (
     <div role="alert" className="flex gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
@@ -95,13 +91,10 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">
-          {shortDate(days[0]?.date ?? range.from)} – {shortDate(range.to)}
-          <span className="ml-2 text-sm font-normal text-muted-foreground">{days.length} days</span>
-        </h2>
-        <StoreRangeFilter range={range} basePath={routes.appUsers} keys={STORE_PAGE_RANGE_KEYS} />
-      </div>
+      <h2 className="text-lg font-semibold tracking-tight">
+        All time · {shortDate(days[0]?.date ?? today)} – {shortDate(today)}
+        <span className="ml-2 text-sm font-normal text-muted-foreground">{days.length} days</span>
+      </h2>
 
       <p className="text-xs text-muted-foreground">
         {formatNumber(stats.saved)} app users saved
@@ -130,14 +123,12 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
         <StatCard
           label="Sign-ups"
           value={formatNumber(t.total)}
-          change={percentChange(t.total, p.total)}
-          hint={`vs the ${range.days} days before`}
+          hint={`Since ${shortDate(days[0]?.date ?? today)}`}
           icon={<UsersIcon />}
         />
         <StatCard
           label="Android"
           value={known ? formatNumber(t.android) : "–"}
-          change={known ? percentChange(t.android, p.android) : undefined}
           hint={known ? `${share(t.android, known)} of sign-ups with a platform` : "No device ids in the CMS"}
           icon={<SmartphoneIcon />}
           accent="android"
@@ -145,7 +136,6 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
         <StatCard
           label="iOS"
           value={known ? formatNumber(t.ios) : "–"}
-          change={known ? percentChange(t.ios, p.ios) : undefined}
           hint={known ? `${share(t.ios, known)} of sign-ups with a platform` : "No device ids in the CMS"}
           icon={<AppleIcon />}
           accent="ios"
@@ -153,14 +143,12 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
         <StatCard
           label="With referral code"
           value={formatNumber(t.referred)}
-          change={percentChange(t.referred, p.referred)}
           hint={`${share(t.referred, t.total)} of sign-ups`}
           icon={<TicketIcon />}
         />
         <StatCard
           label="Without referral code"
           value={formatNumber(t.total - t.referred)}
-          change={percentChange(t.total - t.referred, p.total - p.referred)}
           hint={`${share(t.total - t.referred, t.total)} of sign-ups`}
           icon={<TicketXIcon />}
           accent="others"
