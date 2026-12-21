@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { DownloadIcon, EyeIcon, MousePointerClickIcon, PercentIcon, WalletIcon } from "lucide-react";
+import { DownloadIcon, EyeIcon, InfoIcon, MousePointerClickIcon, PercentIcon, WalletIcon } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { CHANNEL_LABELS } from "@/lib/ads/google-ads";
+import { getAppInstallsByDay } from "@/lib/app-users/stats";
 import { getAdsOverview, type AdsOverviewData, type OverviewCampaign, type PlatformKey, type PlatformSummary } from "@/lib/ads/overview";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
@@ -64,7 +65,12 @@ const kindSpend = (day: { spend: number; installSpend: number | null } | undefin
 
 export async function AdsOverview({ range, view }: { range: StoreRange; view: CampaignKind }) {
   await connection();
-  const [o, allowance] = await Promise.all([getAdsOverview(range, channelLabel), allAdsFetchAllowance()]);
+  const [o, allowance, appInstalls] = await Promise.all([
+    getAdsOverview(range, channelLabel),
+    allAdsFetchAllowance(),
+    // New accounts in the app (App Users page), shown beside the ad platforms' install counts, never added to them.
+    getAppInstallsByDay(range.from, range.to),
+  ]);
   const { included } = o;
   const notes = platformNotes(o.platforms, range);
 
@@ -256,6 +262,22 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
                       {metaOn && <TableHead className="text-right">Meta installs</TableHead>}
                       {googleOn && <TableHead className="text-right">Google installs</TableHead>}
                       <TableHead className="text-right">Total installs</TableHead>
+                      <TableHead className="text-right">
+                        <span className="inline-flex items-center gap-1">
+                          App installs
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={<button type="button" aria-label="About app installs" className="text-muted-foreground hover:text-foreground" />}
+                            >
+                              <InfoIcon className="size-3.5" />
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-72 text-left">
+                              Without referral code: new accounts in the app (from the DailyMattr admin API) that didn’t enter an
+                              influencer’s referral code.
+                            </TooltipContent>
+                          </Tooltip>
+                        </span>
+                      </TableHead>
                       <TableHead className="pr-6 text-right">Cost per install</TableHead>
                     </>
                   )}
@@ -273,6 +295,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
                         {metaOn && <Num value={installs(d.metaInstalls)} muted={d.metaInstalls === null} />}
                         {googleOn && <Num value={installs(d.googleInstalls)} muted={d.googleInstalls === null} />}
                         <Num value={installs(d.installs)} muted={d.installs === null} />
+                        <Num value={installs(appInstalls.get(d.date)?.withoutReferral ?? null)} muted={!appInstalls.has(d.date)} />
                         <Num value={money(ratio(d.installSpend, d.installs))} muted={d.installSpend === null || !d.installs} last />
                       </>
                     )}

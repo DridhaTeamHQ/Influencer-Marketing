@@ -17,6 +17,8 @@ export const routes = {
   youtube: `${ADMIN_BASE}/social/youtube`,
   /** Meta and Google ad performance, selected with `?platform=`. */
   ads: `${ADMIN_BASE}/ads`,
+  /** Sign-ups in the DailyMattr app per day, iOS and Android, read from the DailyMattr admin API. */
+  appUsers: `${ADMIN_BASE}/app-users`,
   /** Dashboard logins and their roles. */
   users: `${ADMIN_BASE}/users`,
   login: `${ADMIN_BASE}/login`,

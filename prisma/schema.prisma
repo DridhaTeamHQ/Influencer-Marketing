@@ -430,3 +430,21 @@ model User {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 }
+
+/// One account in the DailyMattr app, copied from the DailyMattr admin API (lib/app-users/sync.ts).
+/// Names and phone numbers aren't kept.
+model AppUser {
+  /// The CMS user id.
+  id            String      @id
+  /// When the account was created (UTC). The page groups by India day.
+  joinedAt      DateTime
+  /// IOS or ANDROID, from the CMS device id; null when the user has none. A sync without one
+  /// never clears a platform already saved.
+  platform      DeviceType?
+  phoneVerified Boolean
+  /// The referral code entered at signup, uppercase; null if none.
+  referralCode  String?
+  updatedAt     DateTime    @updatedAt
+
+  @@index([joinedAt])
+}
