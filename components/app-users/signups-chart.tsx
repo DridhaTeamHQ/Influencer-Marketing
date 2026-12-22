@@ -9,23 +9,23 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-import type { AppUserDay } from "@/lib/app-users/stats";
+import type { ComparisonDay } from "@/lib/app-users/comparison";
 
 /** Same colors as Android and iOS on the influencer click charts. */
 const config = {
   android: { label: "Android", color: "var(--chart-2)" },
   ios: { label: "iOS", color: "var(--chart-1)" },
-  unknown: { label: "Platform not in file", color: "var(--muted-foreground)" },
+  unknown: { label: "Unknown platform", color: "var(--muted-foreground)" },
 } satisfies ChartConfig;
 
 const shortDate = (value: string) =>
   new Date(`${value}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** Sign-ups per day, stacked Android, iOS and (until the files have it) unknown platform. */
-export function SignupsChart({ data, showUnknown }: { data: AppUserDay[]; showUnknown: boolean }) {
+/** Sign-ups per day, stacked Android, iOS and (when there are any) unknown platform. */
+export function SignupsChart({ data, showUnknown }: { data: ComparisonDay[]; showUnknown: boolean }) {
   const series: (keyof typeof config)[] = showUnknown ? ["android", "ios", "unknown"] : ["android", "ios"];
   return (
-    <ChartContainer config={config} className="aspect-auto h-72 w-full">
+    <ChartContainer config={config} className="aspect-auto h-80 w-full lg:h-96">
       <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
         <CartesianGrid vertical={false} />
         <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={shortDate} />
@@ -43,6 +43,7 @@ export function SignupsChart({ data, showUnknown }: { data: AppUserDay[]; showUn
             fillOpacity={key === "unknown" ? 0.45 : 1}
             radius={i === series.length - 1 ? [4, 4, 0, 0] : 0}
             maxBarSize={28}
+            isAnimationActive={false}
           />
         ))}
         <ChartLegend content={<ChartLegendContent />} />

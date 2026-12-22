@@ -795,7 +795,32 @@ async function readDeletionsLeftOut(): Promise<DeletionsTotal | null> {
   return { total: typed.uninstalls, asOf, reported, leftOut: Math.max(0, typed.uninstalls - reported) };
 }
 
+/** First-time downloads per day over a store's whole report, and the first and last day it covers. */
+export type StoreDownloadDays = { from: string | null; to: string | null; byDay: Map<string, number> };
+
+/**
+ * Every day's downloads, from the same report as the store page's "Downloads" card. The span is the
+ * report's own: stores publish days late, so a day after `to` isn't in yet, which is not the same as 0.
+ */
+async function readStoreDownloadDays(store: AppStore): Promise<StoreDownloadDays> {
+  let source: Source = { report: "apple_sales", split: "COUNTRY" };
+  if (store === "GOOGLE_PLAY") {
+    source = { report: "play_installs", split: "TOTAL" };
+    if (!(await hasRows(store, source))) source = { report: "play_store_listing", split: "SOURCE" };
+  }
+  const rows = await prisma.storeStat.groupBy({
+    by: ["date"],
+    where: where(store, source),
+    _sum: { downloads: true },
+    orderBy: { date: "asc" },
+  });
+  const byDay = new Map(rows.map((r) => [isoDay(r.date), r._sum.downloads ?? 0]));
+  const days = [...byDay.keys()];
+  return { from: days[0] ?? null, to: days.at(-1) ?? null, byDay };
+}
+
 // Cached in Redis; see lib/cache.ts.
 export const getStoreReport = cached("stores:getStoreReport", readGetStoreReport, { tags: ["stores"], ttl: STORE_TTL });
 export const getReferralReport = cached("stores:getReferralReport", readGetReferralReport, { tags: ["stores", "links"], ttl: STORE_TTL });
 export const deletionsLeftOut = cached("stores:deletionsLeftOut", readDeletionsLeftOut, { tags: ["stores"], ttl: STORE_TTL });
+export const getStoreDownloadDays = cached("stores:getStoreDownloadDays", readStoreDownloadDays, { tags: ["stores"], ttl: STORE_TTL });
