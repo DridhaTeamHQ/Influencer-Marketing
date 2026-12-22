@@ -46,6 +46,9 @@ const DELETIONS_REPORT = "App Store Installation and Deletion Standard";
 const SALES_HISTORY_DAYS = 365;
 const SALES_DAYS_PER_SYNC = 120;
 
+/** A day is read again until it has been read this long after it began: Apple can publish or correct it late. */
+const SALES_FINAL_AFTER_MS = 5 * 86_400_000;
+
 const appId = () => process.env.APP_STORE_APP_ID!.trim();
 
 let token: { value: string; expires: number } | null = null;
@@ -112,8 +115,8 @@ async function allPages<T>(path: string) {
   return items;
 }
 
-/** One day's Sales report as rows by country (empty when the day had no downloads). */
-async function salesRows(date: string): Promise<StatRow[]> {
+/** One day's Sales report as rows by country: empty when the day had no downloads, null when it isn't out yet. */
+async function salesRows(date: string): Promise<StatRow[] | null> {
   const params = new URLSearchParams({
     "filter[frequency]": "DAILY",
     "filter[reportDate]": date,
@@ -123,8 +126,11 @@ async function salesRows(date: string): Promise<StatRow[]> {
     "filter[version]": "1_1",
   });
   const res = await appleFetch(`/v1/salesReports?${params}`, { headers: { Accept: "application/a-gzip" } });
-  // 404 means no sales that day, or the report isn't out yet.
-  if (res.status === 404) return [];
+  // Apple answers 404 both for a day without sales and for a report that isn't out yet; only its text tells them apart.
+  if (res.status === 404) {
+    const body = await res.json().catch(() => null);
+    return /no sales/i.test(body?.errors?.[0]?.detail ?? "") ? [] : null;
+  }
 
   const rows: StatRow[] = [];
   for (const row of parseTsv(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf8"))) {
@@ -150,14 +156,18 @@ async function syncSales() {
   const synced = new Map(
     (await prisma.storeSync.findMany({ where: { key: { in: dates.map(salesKey) } } })).map((s) => [s.key, s.syncedAt]),
   );
-  // Days we've never copied, plus the last few days again: Apple can publish or correct them late.
-  const recent = new Set(dates.slice(0, 4));
+  // Days we've never copied, plus days last read too soon to be final (at most once an hour).
   const todo = dates
-    .filter((d) => !synced.has(salesKey(d)) || (recent.has(d) && Date.now() - synced.get(salesKey(d))!.getTime() > 3_600_000))
+    .filter((d) => {
+      const readAt = synced.get(salesKey(d))?.getTime();
+      if (readAt === undefined) return true;
+      return readAt < dbDate(d).getTime() + SALES_FINAL_AFTER_MS && Date.now() - readAt > 3_600_000;
+    })
     .slice(0, SALES_DAYS_PER_SYNC);
 
   await mapLimit(todo, 6, async (date) => {
     const rows = await salesRows(date);
+    if (!rows) return; // Not out yet: ask again next time.
     await prisma.$transaction([
       prisma.storeStat.deleteMany({ where: { store: STORE, report: "apple_sales", date: dbDate(date) } }),
       prisma.storeStat.createMany({ data: mergeRows(STORE, "apple_sales", rows) }),
