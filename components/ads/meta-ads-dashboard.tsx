@@ -9,6 +9,7 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
+import { CampaignRow } from "@/components/ads/campaign-row";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { MetaAdsReports } from "@/components/ads/meta-ads-reports";
 import { SpendChart } from "@/components/ads/spend-chart";
@@ -40,8 +41,8 @@ import {
   loadMetaAds,
   type MetaAdsReportKey,
 } from "@/lib/ads/meta-ads";
-import { loadCampaignStates } from "@/lib/ads/campaign-status";
-import { loadMetaCampaignInstalls, loadMetaInstallDays, loadMetaInstallSpend } from "@/lib/ads/overview";
+import { loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
+import { loadMetaAdSets, loadMetaCampaignInstalls, loadMetaInstallDays, loadMetaInstallSpend } from "@/lib/ads/overview";
 import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
@@ -155,10 +156,11 @@ export async function MetaAdsDashboard({
 
   // Only Meta's own numbers here. App-install campaigns vs the rest (Traffic...), by campaign
   // objective; each tab shows one kind and never adds the other to it.
-  const [metaInstallDays, installSpend, campaignInstalls, states] = await Promise.all([
+  const [metaInstallDays, installSpend, campaignInstalls, adSets, states] = await Promise.all([
     loadMetaInstallDays(range).catch(() => null),
     loadMetaInstallSpend(range).catch(() => null),
     loadMetaCampaignInstalls(range).catch(() => null),
+    loadMetaAdSets(range).catch(() => null),
     // Active or paused right now, as Meta says.
     loadCampaignStates().then((s) => s.meta, () => null),
   ]);
@@ -383,7 +385,7 @@ export async function MetaAdsDashboard({
           <CardDescription>
             {loaded.campaignsPartial
               ? "Campaign coverage is incomplete for these dates. Showing available saved rows."
-              : `${view === "installs" ? "Install" : "Clicks"} campaigns that ran in these dates, most spent first.`}
+              : `${view === "installs" ? "Install" : "Clicks"} campaigns that ran in these dates, most spent first.${list.some((c) => adSets?.[c.id]) ? " Click a campaign to see its ad sets." : ""}`}
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0">
@@ -392,6 +394,7 @@ export async function MetaAdsDashboard({
               <TableHeader>
                 <TableRow>
                   <TableHead className="pl-6">Campaign</TableHead>
+                  <TableHead>Status</TableHead>
                   <TableHead className="text-right">Spent</TableHead>
                   <TableHead className="text-right">Impressions</TableHead>
                   <TableHead className="text-right">Reach</TableHead>
@@ -409,31 +412,27 @@ export async function MetaAdsDashboard({
               </TableHeader>
               <TableBody>
                 {list.map((c) => {
+                  const groups = adSets?.[c.id] ?? [];
                   const inst = campaignInstalls ? (installsByCampaign.get(c.id) ?? 0) : null;
                   return (
-                    <TableRow key={c.id}>
-                      <TableCell className="max-w-72 pl-6">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate font-medium" title={c.name}>
-                            {c.name}
-                          </span>
-                          <CampaignStateBadge state={states?.[c.id]} />
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{money.format(c.spend)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{c.reach == null ? "—" : formatNumber(c.reach)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(c.linkClicks)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{pct(ratio(c.linkClicks, c.impressions))}</TableCell>
-                      {view === "installs" ? (
-                        <>
-                          <TableCell className="text-right tabular-nums">{inst === null ? "—" : formatNumber(inst)}</TableCell>
-                          <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.spend, inst))}</TableCell>
-                        </>
-                      ) : (
-                        <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.spend, c.linkClicks))}</TableCell>
-                      )}
-                    </TableRow>
+                    <CampaignRow
+                      key={c.id}
+                      name={c.name}
+                      groupCount={groups.length}
+                      cells={<MetricCells state={states?.[c.id]} row={c} installs={inst} view={view} fmtMoney={fmtMoney} />}
+                    >
+                      {groups.map((g) => (
+                        <TableRow key={g.id} className="bg-muted/40 text-muted-foreground">
+                          <TableCell className="min-w-64 pl-12 whitespace-normal">
+                            <div className="border-l-2 border-primary/40 pl-3">
+                              <span className="block text-xs">Ad set</span>
+                              <span className="block text-foreground">{g.name}</span>
+                            </div>
+                          </TableCell>
+                          <MetricCells state={states?.[g.id]} row={g} installs={g.installs} view={view} fmtMoney={fmtMoney} />
+                        </TableRow>
+                      ))}
+                    </CampaignRow>
                   );
                 })}
               </TableBody>
@@ -496,6 +495,40 @@ export async function MetaAdsDashboard({
         currency={account.currency}
       />
     </div>
+  );
+}
+
+/** The status and number cells of a campaign or ad set row. */
+function MetricCells({
+  state,
+  row,
+  installs,
+  view,
+  fmtMoney,
+}: {
+  state: CampaignState | null | undefined;
+  row: { spend: number; impressions: number; reach: number | null; linkClicks: number };
+  installs: number | null;
+  view: CampaignKind;
+  fmtMoney: (n: number | null) => string;
+}) {
+  return (
+    <>
+      <TableCell>{state ? <CampaignStateBadge state={state} /> : "—"}</TableCell>
+      <TableCell className="text-right tabular-nums">{fmtMoney(row.spend)}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatNumber(row.impressions)}</TableCell>
+      <TableCell className="text-right tabular-nums">{row.reach == null ? "—" : formatNumber(row.reach)}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatNumber(row.linkClicks)}</TableCell>
+      <TableCell className="text-right tabular-nums">{pct(ratio(row.linkClicks, row.impressions))}</TableCell>
+      {view === "installs" ? (
+        <>
+          <TableCell className="text-right tabular-nums">{installs === null ? "—" : formatNumber(installs)}</TableCell>
+          <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(row.spend, installs))}</TableCell>
+        </>
+      ) : (
+        <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(row.spend, row.linkClicks))}</TableCell>
+      )}
+    </>
   );
 }
 

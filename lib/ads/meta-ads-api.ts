@@ -33,6 +33,12 @@ const dailyQueries = {
   campaigns: { level: "campaign", fields: `campaign_id,campaign_name,${FIELDS}` },
   /** Meta's install count per campaign, for cost per install by campaign. */
   campaignInstalls: { level: "campaign", fields: "campaign_id,campaign_name,spend,actions", action_breakdowns: "action_type" },
+  /** Each ad set with the campaign it belongs to and Meta's install count, for the groups inside a campaign. */
+  adsetInstalls: {
+    level: "adset",
+    fields: `campaign_id,adset_id,adset_name,${FIELDS},actions`,
+    action_breakdowns: "action_type",
+  },
   actions: {
     level: "account",
     fields: "spend,outbound_clicks,actions,action_values,cost_per_action_type",
@@ -158,6 +164,17 @@ export function createMetaAdsClient(accountId: string, token: string) {
       url.search = new URLSearchParams({ fields: "id,effective_status,stop_time", limit: "500" }).toString();
       const page = await request<{ data?: { id: string; effective_status?: string; stop_time?: string }[] }>(url);
       return page.data ?? [];
+    },
+    /** Every ad set's delivery status right now, like campaignStatuses. */
+    async adsetStatuses() {
+      const url = new URL(`${accountUrl}/adsets`);
+      url.search = new URLSearchParams({ fields: "id,effective_status,end_time", limit: "500" }).toString();
+      const page = await request<{ data?: { id: string; effective_status?: string; end_time?: string }[] }>(url);
+      return page.data ?? [];
+    },
+    /** Every ad set over the whole range (one row per ad set, with its exact reach), read live. */
+    adsetTotals(dates: MetaAdsDates) {
+      return insights({ ...dailyQueries.adsetInstalls, time_range: JSON.stringify({ since: dates.from, until: dates.to }) });
     },
     /** Installs per campaign over the whole range (one row per campaign), read live. */
     campaignInstallTotals(dates: MetaAdsDates) {

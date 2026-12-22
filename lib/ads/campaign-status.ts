@@ -13,11 +13,12 @@ export type CampaignState = { active: boolean; label: string; detail?: string };
 /** How a state is coloured: running (green), paused or waiting (orange), stopped for good (red). */
 export const stateTone = (s: CampaignState) =>
   s.active ? "active" : ["Paused", "Pending", "Scheduled"].includes(s.label) ? "paused" : "stopped";
+/** By campaign ID; Meta's also has its ad sets, by ad set ID. */
 export type CampaignStates = { meta: Record<string, CampaignState> | null; google: Record<string, CampaignState> | null };
 
 const words = (value: string) => value.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
-/** Meta's effective_status: ACTIVE, PAUSED, ARCHIVED, DELETED, IN_PROCESS, WITH_ISSUES. */
+/** Meta's effective_status: ACTIVE, PAUSED, ARCHIVED, DELETED, IN_PROCESS, WITH_ISSUES; ad sets also CAMPAIGN_PAUSED. */
 function metaState(status: string, stopTime: string | undefined): CampaignState {
   if (status === "ACTIVE" && stopTime && Date.parse(stopTime) < Date.now()) return { active: false, label: "Ended", detail: "Its end date has passed" };
   switch (status) {
@@ -25,6 +26,8 @@ function metaState(status: string, stopTime: string | undefined): CampaignState 
       return { active: true, label: "Active" };
     case "PAUSED":
       return { active: false, label: "Paused" };
+    case "CAMPAIGN_PAUSED":
+      return { active: false, label: "Paused", detail: "Its campaign is paused" };
     case "IN_PROCESS":
       return { active: false, label: "Pending", detail: "Meta is still processing a change" };
     case "WITH_ISSUES":
@@ -64,8 +67,13 @@ async function readMetaStates() {
   const accountId = metaAdsAccountId();
   // Don't ask Meta while the sync is waiting out a rate limit.
   if (((await readMetaAdsSyncState(accountId)).retryAt ?? 0) > Date.now()) return null;
-  const rows = await createMetaAdsClient(accountId, process.env.META_ADS_ACCESS_TOKEN!.trim()).campaignStatuses();
-  return Object.fromEntries(rows.map((c) => [c.id, metaState(c.effective_status ?? "", c.stop_time)]));
+  const client = createMetaAdsClient(accountId, process.env.META_ADS_ACCESS_TOKEN!.trim());
+  // Without the ad sets' states, the campaigns still get theirs.
+  const [campaigns, adsets] = await Promise.all([client.campaignStatuses(), client.adsetStatuses().catch(() => [])]);
+  return Object.fromEntries([
+    ...campaigns.map((c) => [c.id, metaState(c.effective_status ?? "", c.stop_time)] as const),
+    ...adsets.map((a) => [a.id, metaState(a.effective_status ?? "", a.end_time)] as const),
+  ]);
 }
 
 async function readGoogleStates() {
@@ -82,4 +90,4 @@ async function readCampaignStates(): Promise<CampaignStates> {
 
 // Cached in Redis; see lib/cache.ts. Fetch now (tag "ads") clears it, so a pause shows right away then.
 const STATUS_TTL = Math.min(ADS_TTL, 5 * 60);
-export const loadCampaignStates = cached("ads:campaignStates:v1", readCampaignStates, { tags: ["ads"], ttl: STATUS_TTL });
+export const loadCampaignStates = cached("ads:campaignStates:v2", readCampaignStates, { tags: ["ads"], ttl: STATUS_TTL });

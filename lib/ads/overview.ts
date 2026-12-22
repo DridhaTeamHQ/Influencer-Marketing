@@ -253,6 +253,68 @@ async function readMetaCampaignInstalls(range: StoreRange): Promise<[string, num
 // Cached in Redis; see lib/cache.ts.
 export const loadMetaCampaignInstalls = cached("ads-overview:metaCampaignInstalls:v2", readMetaCampaignInstalls, { tags: ["ads"], ttl: ADS_TTL });
 
+export type MetaAdSet = {
+  id: string;
+  name: string;
+  spend: number;
+  impressions: number;
+  /** Unique people over the whole range; null when Meta couldn't be asked. */
+  reach: number | null;
+  linkClicks: number;
+  installs: number;
+};
+
+/**
+ * The ad sets inside each campaign, by campaign ID, most spent first. Their numbers come from the
+ * saved daily report, so they add up to the campaign's; reach can't be added up over days, so it is
+ * read live. Until the sync has saved the report, everything is the live numbers. Null when neither works.
+ */
+async function readMetaAdSets(range: StoreRange): Promise<Record<string, MetaAdSet[]> | null> {
+  const accountId = metaAdsAccountId();
+  const state = await readMetaAdsSyncState(accountId);
+  const token = process.env.META_ADS_ACCESS_TOKEN?.trim();
+  const live =
+    token && (state.retryAt ?? 0) <= Date.now()
+      ? await createMetaAdsClient(accountId, token).adsetTotals(range).catch(() => null)
+      : null;
+  // Only when it's as recent as the campaign report it's shown next to.
+  const coverage = state.coverage.adsetInstalls;
+  const saved = coverage && coverage.to >= (state.coverage.campaigns?.to ?? "");
+  const rows = saved ? await readMetaAdsDays(accountId, "adsetInstalls", range) : live;
+  if (!rows) return null;
+
+  const reach = new Map(live?.map((row) => [row.adset_id, row.reach]));
+  const adSets = new Map<string, MetaAdSet & { campaignId: string }>();
+  for (const row of rows) {
+    if (!row.campaign_id || !row.adset_id) continue;
+    const entry = adSets.get(row.adset_id) ?? {
+      campaignId: row.campaign_id,
+      id: row.adset_id,
+      name: "",
+      spend: 0,
+      impressions: 0,
+      reach: reach.get(row.adset_id) == null ? null : Number(reach.get(row.adset_id)),
+      linkClicks: 0,
+      installs: 0,
+    };
+    // Days come oldest first, so a renamed ad set shows its latest name.
+    entry.name = row.adset_name ?? (entry.name || "(no name)");
+    entry.spend += Number(row.spend) || 0;
+    entry.impressions += Number(row.impressions) || 0;
+    entry.linkClicks += Number(row.inline_link_clicks) || 0;
+    entry.installs += metaInstalls(row);
+    adSets.set(row.adset_id, entry);
+  }
+  const byCampaign: Record<string, MetaAdSet[]> = {};
+  for (const { campaignId, ...adSet } of [...adSets.values()].sort((a, b) => b.spend - a.spend)) {
+    if (adSet.spend || adSet.impressions || adSet.linkClicks) (byCampaign[campaignId] ??= []).push(adSet);
+  }
+  return byCampaign;
+}
+
+// Cached in Redis; see lib/cache.ts.
+export const loadMetaAdSets = cached("ads-overview:metaAdSets:v1", readMetaAdSets, { tags: ["ads"], ttl: ADS_TTL });
+
 // Cached in Redis; see lib/cache.ts.
 export const loadMetaInstallDays = cached("ads-overview:metaInstallDays", readMetaInstallDays, { tags: ["ads"], ttl: ADS_TTL });
 
