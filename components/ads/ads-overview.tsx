@@ -1,5 +1,15 @@
 import { connection } from "next/server";
-import { DownloadIcon, EyeIcon, InfoIcon, MousePointerClickIcon, PercentIcon, WalletIcon } from "lucide-react";
+import {
+  DownloadIcon,
+  EyeIcon,
+  InfoIcon,
+  MousePointerClickIcon,
+  PercentIcon,
+  TicketIcon,
+  TicketXIcon,
+  UsersIcon,
+  WalletIcon,
+} from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
@@ -7,6 +17,7 @@ import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { FetchNowButton } from "@/components/social/fetch-now-button";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -272,8 +283,9 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
                               <InfoIcon className="size-3.5" />
                             </TooltipTrigger>
                             <TooltipContent className="max-w-72 text-left">
-                              Without referral code: new accounts in the app (from the DailyMattr admin API) that didn’t enter an
-                              influencer’s referral code.
+                              New accounts in the app (from the DailyMattr admin API). Up to Dec 17, 2026: with an influencer’s
+                              referral code + without one = all new accounts. From Dec 18, all new accounts only. Hover a split number
+                              to see which it is.
                             </TooltipContent>
                           </Tooltip>
                         </span>
@@ -295,7 +307,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
                         {metaOn && <Num value={installs(d.metaInstalls)} muted={d.metaInstalls === null} />}
                         {googleOn && <Num value={installs(d.googleInstalls)} muted={d.googleInstalls === null} />}
                         <Num value={installs(d.installs)} muted={d.installs === null} />
-                        <Num value={installs(appInstalls.get(d.date)?.withoutReferral ?? null)} muted={!appInstalls.has(d.date)} />
+                        <AppInstallsCell date={d.date} day={appInstalls.get(d.date)} />
                         <Num value={money(ratio(d.installSpend, d.installs))} muted={d.installSpend === null || !d.installs} last />
                       </>
                     )}
@@ -510,6 +522,57 @@ function Num({ value, muted = false, last = false }: { value: string; muted?: bo
     <TableCell className={`text-right tabular-nums whitespace-nowrap${last ? " pr-6" : ""}${muted ? " text-muted-foreground" : ""}`}>
       {value}
     </TableCell>
+  );
+}
+
+/** From this India day on, the App installs column shows only the total, without the referral code split. */
+const TOTAL_ONLY_FROM = "2026-12-18";
+
+/**
+ * A day's new app accounts as "with referral + without referral = total", each number with a badge
+ * on hover saying what it counts. From TOTAL_ONLY_FROM on, just the total, with no hover badge.
+ */
+function AppInstallsCell({
+  date,
+  day,
+}: {
+  date: string;
+  day: { total: number; withReferral: number; withoutReferral: number } | undefined;
+}) {
+  if (!day) return <Num value="—" muted />;
+  if (date >= TOTAL_ONLY_FROM) {
+    return (
+      <TableCell className="text-center font-semibold tabular-nums whitespace-nowrap">{installs(day.total)}</TableCell>
+    );
+  }
+  return (
+    <TableCell className="text-right tabular-nums whitespace-nowrap">
+      <span className="inline-flex items-center gap-1">
+        <CountBadge value={day.withReferral} label="With referral code" icon={<TicketIcon />} className="text-emerald-600 dark:text-emerald-400" />
+        <span className="text-muted-foreground">+</span>
+        <CountBadge value={day.withoutReferral} label="Without referral code" icon={<TicketXIcon />} />
+        <span className="text-muted-foreground">=</span>
+        <CountBadge value={day.total} label="All new accounts" icon={<UsersIcon />} className="font-semibold" />
+      </span>
+    </TableCell>
+  );
+}
+
+function CountBadge({ value, label, icon, className = "" }: { value: number; label: string; icon: React.ReactNode; className?: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span className={`cursor-default rounded px-0.5 underline-offset-4 hover:bg-muted hover:underline hover:decoration-dotted ${className}`} />}
+      >
+        {installs(value)}
+      </TooltipTrigger>
+      <TooltipContent className="p-1.5">
+        <Badge variant="secondary" className="gap-1">
+          {icon}
+          {label}: {installs(value)}
+        </Badge>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

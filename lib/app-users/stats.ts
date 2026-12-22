@@ -48,7 +48,7 @@ async function signupsByDay(from: string, to: string) {
 }
 
 export type AppUserStats = {
-  /** Every day from the first sign-up up to `today`, oldest first (days without sign-ups are 0). */
+  /** Every day of the range from the first sign-up on, oldest first (days without sign-ups are 0). */
   days: AppUserDay[];
   totals: AppUserTotals;
   /** All saved users, any date. */
@@ -57,14 +57,16 @@ export type AppUserStats = {
   latestJoinedAt: Date | null;
 };
 
-/** All time: every sign-up saved, per India day, from the first one up to `today`. */
-export async function getAppUserStats(today: string): Promise<AppUserStats> {
+/** Sign-ups per India day from `from` (null = the first sign-up saved) up to `to`, inclusive. */
+export async function getAppUserStats({ from, to }: { from: string | null; to: string }): Promise<AppUserStats> {
   const summary = await prisma.appUser.aggregate({ _count: true, _min: { joinedAt: true }, _max: { joinedAt: true } });
   const first = summary._min.joinedAt?.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const days: AppUserDay[] = [];
   if (first) {
-    const byDay = await signupsByDay(first, today);
-    for (let day = first; day <= today; day = shiftStoreDay(day, 1)) {
+    // Long ranges would start with months of empty days before the app launched.
+    const start = from && from > first ? from : first;
+    const byDay = await signupsByDay(start, to);
+    for (let day = start; day <= to; day = shiftStoreDay(day, 1)) {
       days.push({ date: day, ...(byDay.get(day) ?? emptyTotals()) });
     }
   }
@@ -90,12 +92,12 @@ export async function getAppInstallsByDay(from: string, to: string) {
   const india = (d: Date | null) => d?.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const first = india(summary._min.joinedAt);
   const last = india(summary._max.joinedAt);
-  /** Per day: all new accounts, and those that entered no referral code. */
-  const out = new Map<string, { total: number; withoutReferral: number }>();
+  /** Per day: all new accounts, split by whether they entered a referral code. */
+  const out = new Map<string, { total: number; withReferral: number; withoutReferral: number }>();
   if (!first || !last) return out;
   for (let day = first > from ? first : from; day <= to && day <= last; day = shiftStoreDay(day, 1)) {
     const d = byDay.get(day);
-    out.set(day, { total: d?.total ?? 0, withoutReferral: d ? d.total - d.referred : 0 });
+    out.set(day, { total: d?.total ?? 0, withReferral: d?.referred ?? 0, withoutReferral: d ? d.total - d.referred : 0 });
   }
   return out;
 }
