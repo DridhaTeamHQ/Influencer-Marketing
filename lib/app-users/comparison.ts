@@ -58,9 +58,8 @@ export type InstallsComparison = {
   through: { play: string | null; apple: string | null };
   /** Ad platforms left out, and why. */
   missing: { key: PlatformKey; label: string; reason: string }[];
-  /** All saved app users, any date, and when the newest joined. */
+  /** All saved app users, any date. */
   saved: number;
-  latestJoinedAt: Date | null;
 };
 
 /** Adds up the numbers there are; null when there are none. */
@@ -171,6 +170,5 @@ export async function getInstallsComparison({
     through: { play: play.to, apple: apple.to },
     missing: ads.platforms.flatMap((p) => (p.missing ? [{ key: p.key, label: p.label, reason: p.missing }] : [])),
     saved: signups.saved,
-    latestJoinedAt: signups.latestJoinedAt,
   };
 }

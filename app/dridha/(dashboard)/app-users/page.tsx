@@ -26,13 +26,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getInstallsComparison } from "@/lib/app-users/comparison";
 import { appUsersSyncStatus, syncAppUsersIfStale } from "@/lib/app-users/sync";
-import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
-import { parseStoreRange, type StoreRangeKey } from "@/lib/stores/range";
+import { parseStoreRange } from "@/lib/stores/range";
 import { indiaToday } from "@/lib/stores/shared";
-
-/** Quick ranges: the app launched in Aug 2026, so longer ones would only repeat All time. */
-const RANGE_KEYS = ["7d", "30d", "90d", "all"] as const satisfies readonly StoreRangeKey[];
 
 const DESCRIPTION = "Store downloads, ad installs and new accounts in the DailyMattr app, side by side for every day.";
 
@@ -118,11 +114,8 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
   const dates = from === to ? shortDate(from) : `${shortDate(from)} – ${shortDate(to)}`;
   const sameDates = same && (same.from === same.to ? dayOnly(same.from) : `${dayOnly(same.from)} – ${dayOnly(same.to)}`);
 
-  /** Stores that haven't published the last of these days yet. */
-  const late = [
-    { name: "Google Play", through: through.play },
-    { name: "App Store", through: through.apple },
-  ].filter((s): s is { name: string; through: string } => s.through !== null && s.through < to);
+  /** The last day every store has published, when that's before the last of these days. */
+  const completeTo = [through.play, through.apple].filter((day) => day !== null && day < to).sort()[0];
   const upTo = (day: string | null) => (day === null ? "No reports yet" : day < to ? `Published up to ${dayOnly(day)}` : "First-time downloads");
   const downloadsHint =
     t.downloads === null
@@ -151,15 +144,8 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
           )}
         </h2>
         {/* All time starts at the first download, so the date boxes show that day too. */}
-        <StoreRangeFilter range={allTime ? { ...range, from, to } : range} basePath={routes.appUsers} keys={RANGE_KEYS} />
+        <StoreRangeFilter range={allTime ? { ...range, from, to } : range} basePath={routes.appUsers} keys={["all"]} />
       </div>
-
-      <p className="text-xs text-muted-foreground">
-        {formatNumber(data.saved)} app users saved
-        {data.latestJoinedAt && <> · newest joined {timeAgo(data.latestJoinedAt)}</>}
-        {sync.syncedAt && <> · synced {timeAgo(sync.syncedAt)}</>}. Only users who verified their phone number are listed by
-        the CMS.
-      </p>
 
       {syncError}
 
@@ -167,16 +153,6 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
         <p className="py-10 text-center text-sm text-muted-foreground">No downloads or sign-ups in these dates</p>
       ) : (
         <>
-          {late.length > 0 && (
-            <p role="status" className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">The stores publish downloads a few days late:</span>{" "}
-              {late.map((s) => `${s.name} is in up to ${dayOnly(s.through)}`).join(", ")}.{" "}
-              {same
-                ? `To compare them with ads and app users, pick dates up to ${dayOnly(same.to)}.`
-                : "No day in these dates has every source yet, so they can’t be compared; pick earlier dates."}
-            </p>
-          )}
-
           {/* Rows of four, in the order of the table: what the ads cost comes last. */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="Total downloads" value={count(t.downloads)} hint={downloadsHint} icon={<DownloadIcon />} />
@@ -219,8 +195,7 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
                 </TabsList>
                 <TabsContent value="installs" className="space-y-4">
                   <CardDescription>
-                    Bars: downloads{late.length > 0 && ` (complete to ${dayOnly(late.map((s) => s.through).sort()[0]!)})`}. Lines:
-                    ad installs, app users.
+                    Bars: downloads{completeTo && ` (complete to ${dayOnly(completeTo)})`}. Lines: ad installs, app users.
                   </CardDescription>
                   <InstallsChart data={days} />
                 </TabsContent>
