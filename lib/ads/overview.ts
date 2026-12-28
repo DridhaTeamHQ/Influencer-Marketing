@@ -1,5 +1,5 @@
 import { cached, ADS_TTL } from "@/lib/cache";
-import { loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
+import { googleGroupStateKey, loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
 import { APP_CHANNEL, googleAdsMissingEnv, loadGoogleAds } from "@/lib/ads/google-ads";
 import { createMetaAdsClient, metaAdsAccountId, type MetaAdsRow } from "@/lib/ads/meta-ads-api";
 import { loadMetaAds } from "@/lib/ads/meta-ads";
@@ -27,6 +27,11 @@ export type Totals = { spend: number; impressions: number; clicks: number };
 /** `installSpend`: the part of spend on campaigns that count installs; null when not known for the day. */
 type Day = Totals & { installs: number | null; installSpend: number | null };
 
+/** What the platform calls a group of ads inside a campaign. */
+export type GroupKind = "ad set" | "ad group" | "asset group";
+/** `stateKey`: where its state is in the platform's campaign states. */
+export type OverviewGroup = Totals & { id: string; name: string; kind: GroupKind; stateKey: string; state: CampaignState | null; installs: number };
+
 /**
  * `installs`: the platform's own count for the campaign; null when it isn't saved yet.
  * `kind`: install campaigns (Meta App-install objective, Google App) or clicks campaigns (the rest).
@@ -40,6 +45,8 @@ export type OverviewCampaign = Totals & {
   /** Running or not right now, as the platform says; null when it couldn't be read. */
   state: CampaignState | null;
   installs: number | null;
+  /** Meta's ad sets, Google's ad groups or asset groups, most spent first; empty when they weren't asked for or couldn't be read. */
+  groups: OverviewGroup[];
 };
 
 export type PlatformSummary = {
@@ -318,19 +325,21 @@ export const loadMetaAdSets = cached("ads-overview:metaAdSets:v1", readMetaAdSet
 // Cached in Redis; see lib/cache.ts.
 export const loadMetaInstallDays = cached("ads-overview:metaInstallDays", readMetaInstallDays, { tags: ["ads"], ttl: ADS_TTL });
 
-async function metaSummary(range: StoreRange): Promise<PlatformSummary> {
+async function metaSummary(range: StoreRange, withGroups: boolean): Promise<PlatformSummary> {
   const label = "Meta Ads";
   if (metaAdsMissingEnv().length) return empty("meta", label, "Not connected");
   let loaded: Awaited<ReturnType<typeof loadMetaAds>>;
   let installDays: [string, number][];
   let installSpend: Awaited<ReturnType<typeof loadMetaInstallSpend>>;
   let campaignInstalls: Awaited<ReturnType<typeof loadMetaCampaignInstalls>>;
+  let adSets: Awaited<ReturnType<typeof loadMetaAdSets>>;
   try {
-    [loaded, installDays, installSpend, campaignInstalls] = await Promise.all([
+    [loaded, installDays, installSpend, campaignInstalls, adSets] = await Promise.all([
       loadMetaAds(range),
       loadMetaInstallDays(range),
       loadMetaInstallSpend(range),
       loadMetaCampaignInstalls(range),
+      withGroups ? loadMetaAdSets(range).catch(() => null) : null,
     ]);
   } catch (e) {
     return empty("meta", label, `Couldn’t read the saved Meta Ads data (${errorMessage(e)})`);
@@ -382,6 +391,17 @@ async function metaSummary(range: StoreRange): Promise<PlatformSummary> {
       impressions: c.impressions,
       clicks: c.linkClicks,
       installs: installsByCampaign ? (installsByCampaign.get(c.id) ?? 0) : null,
+      groups: (adSets?.[c.id] ?? []).map((g) => ({
+        id: g.id,
+        name: g.name,
+        kind: "ad set",
+        stateKey: g.id,
+        state: null,
+        spend: g.spend,
+        impressions: g.impressions,
+        clicks: g.linkClicks,
+        installs: g.installs,
+      })),
     })),
     campaignsPartial: loaded.campaignsPartial,
   };
@@ -396,7 +416,7 @@ async function googleSummary(range: StoreRange, channelLabel: (channel: string) 
   } catch (e) {
     return empty("google", label, `Couldn’t read Google Ads just now (${errorMessage(e)})`);
   }
-  const { account, totals, prev, daily, campaigns } = loaded.data;
+  const { account, totals, prev, daily, campaigns, adGroups, assetGroups } = loaded.data;
   if (account.currency !== OVERVIEW_CURRENCY) return empty("google", label, otherCurrency(account.currency));
 
   const days = new Map(
@@ -436,6 +456,19 @@ async function googleSummary(range: StoreRange, channelLabel: (channel: string) 
       impressions: c.impressions,
       clicks: c.clicks,
       installs: c.installs,
+      groups: [...adGroups, ...assetGroups]
+        .filter((g) => g.campaignId === c.id)
+        .map((g) => ({
+          id: g.key,
+          name: g.name,
+          kind: g.kind === "adGroup" ? "ad group" : "asset group",
+          stateKey: googleGroupStateKey(g.kind, g.key),
+          state: null,
+          spend: g.cost,
+          impressions: g.impressions,
+          clicks: g.clicks,
+          installs: g.installs,
+        })),
     })),
     campaignsPartial: false,
   };
@@ -458,8 +491,13 @@ const addTotals = (list: Totals[]): Totals =>
     clicks: 0,
   });
 
-export async function getAdsOverview(range: StoreRange, channelLabel: (channel: string) => string): Promise<AdsOverviewData> {
-  const [meta, google, states] = await Promise.all([metaSummary(range), googleSummary(range, channelLabel), loadCampaignStates()]);
+/** `withGroups`: also the ad sets inside Meta's campaigns, which can take one more call to Meta. */
+export async function getAdsOverview(
+  range: StoreRange,
+  channelLabel: (channel: string) => string,
+  { withGroups = false }: { withGroups?: boolean } = {},
+): Promise<AdsOverviewData> {
+  const [meta, google, states] = await Promise.all([metaSummary(range, withGroups), googleSummary(range, channelLabel), loadCampaignStates()]);
   const platforms = [meta, google];
   const included = platforms.filter((p) => !p.missing);
   const dayOf = (key: PlatformKey, date: string) => included.find((p) => p.key === key)?.days.get(date) ?? null;
@@ -502,7 +540,11 @@ export async function getAdsOverview(range: StoreRange, channelLabel: (channel: 
     },
     campaigns: included
       .flatMap((p) => p.campaigns)
-      .map((c) => ({ ...c, state: states[c.platform]?.[c.id] ?? null }))
+      .map((c) => ({
+        ...c,
+        state: states[c.platform]?.[c.id] ?? null,
+        groups: c.groups.map((g) => ({ ...g, state: states[c.platform]?.[g.stateKey] ?? null })),
+      }))
       .sort((a, b) => b.spend - a.spend || b.impressions - a.impressions),
   };
 }

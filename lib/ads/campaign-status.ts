@@ -1,5 +1,5 @@
 import { cached, ADS_TTL } from "@/lib/cache";
-import { googleAdsMissingEnv, readGoogleCampaignStatuses } from "@/lib/ads/google-ads";
+import { googleAdsMissingEnv, readGoogleCampaignStatuses, readGoogleGroupStatuses, type GoogleGroup } from "@/lib/ads/google-ads";
 import { createMetaAdsClient, metaAdsAccountId } from "@/lib/ads/meta-ads-api";
 import { metaAdsMissingEnv, readMetaAdsSyncState } from "@/lib/ads/meta-ads-sync";
 
@@ -13,7 +13,9 @@ export type CampaignState = { active: boolean; label: string; detail?: string };
 /** How a state is coloured: running (green), paused or waiting (orange), stopped for good (red). */
 export const stateTone = (s: CampaignState) =>
   s.active ? "active" : ["Paused", "Pending", "Scheduled"].includes(s.label) ? "paused" : "stopped";
-/** By campaign ID; Meta's also has its ad sets, by ad set ID. */
+/** Google numbers campaigns, ad groups and asset groups separately, so its groups' states are kept under this key. */
+export const googleGroupStateKey = (kind: GoogleGroup["kind"], id: string) => `${kind}:${id}`;
+/** By campaign ID; Meta's also has its ad sets, by ad set ID, and Google's its groups, by googleGroupStateKey. */
 export type CampaignStates = { meta: Record<string, CampaignState> | null; google: Record<string, CampaignState> | null };
 
 const words = (value: string) => value.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
@@ -38,7 +40,7 @@ function metaState(status: string, stopTime: string | undefined): CampaignState 
 }
 
 /**
- * Google's campaign.status (ENABLED, PAUSED, REMOVED), and for enabled campaigns its primary_status:
+ * Google's status of a campaign, ad group or asset group (ENABLED, PAUSED, REMOVED), and for enabled ones primary_status:
  * ELIGIBLE / LIMITED / LEARNING still run; ENDED, PENDING, NOT_ELIGIBLE... don't.
  */
 function googleState(status: string, primary: string, reasons: string[]): CampaignState {
@@ -78,8 +80,12 @@ async function readMetaStates() {
 
 async function readGoogleStates() {
   if (googleAdsMissingEnv().length) return null;
-  const rows = await readGoogleCampaignStatuses();
-  return Object.fromEntries(rows.map((c) => [c.id, googleState(c.status, c.primaryStatus, c.reasons)]));
+  // Without the groups' states, the campaigns still get theirs.
+  const [campaigns, groups] = await Promise.all([readGoogleCampaignStatuses(), readGoogleGroupStatuses().catch(() => [])]);
+  return Object.fromEntries([
+    ...campaigns.map((c) => [c.id, googleState(c.status, c.primaryStatus, c.reasons)] as const),
+    ...groups.map((g) => [googleGroupStateKey(g.kind, g.id), googleState(g.status, g.primaryStatus, g.reasons)] as const),
+  ]);
 }
 
 /** Both platforms' campaign states; a platform that can't be read gives null (no badges), not an error. */
@@ -90,4 +96,4 @@ async function readCampaignStates(): Promise<CampaignStates> {
 
 // Cached in Redis; see lib/cache.ts. Fetch now (tag "ads") clears it, so a pause shows right away then.
 const STATUS_TTL = Math.min(ADS_TTL, 5 * 60);
-export const loadCampaignStates = cached("ads:campaignStates:v2", readCampaignStates, { tags: ["ads"], ttl: STATUS_TTL });
+export const loadCampaignStates = cached("ads:campaignStates:v3", readCampaignStates, { tags: ["ads"], ttl: STATUS_TTL });

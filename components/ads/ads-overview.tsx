@@ -11,6 +11,7 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
+import { CampaignRow } from "@/components/ads/campaign-row";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
@@ -77,7 +78,7 @@ const kindSpend = (day: { spend: number; installSpend: number | null } | undefin
 export async function AdsOverview({ range, view }: { range: StoreRange; view: CampaignKind }) {
   await connection();
   const [o, allowance, appInstalls] = await Promise.all([
-    getAdsOverview(range, channelLabel),
+    getAdsOverview(range, channelLabel, { withGroups: true }),
     allAdsFetchAllowance(),
     // New accounts in the app (App Users page), shown beside the ad platforms' install counts, never added to them.
     getAppInstallsByDay(range.from, range.to),
@@ -181,6 +182,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
             {view === "installs"
               ? "Every install campaign that ran in these dates, most spent first. Installs are each platform’s own count; CPI is spend ÷ installs."
               : "Every clicks campaign that ran in these dates, most spent first. CPC is spend ÷ clicks."}
+            {campaigns.some((c) => c.groups.length) ? " Click a campaign to see the groups inside it." : ""}
             {included.some((p) => p.campaignsPartial) ? " Meta’s campaign numbers don’t cover every day yet." : ""}
           </CardDescription>
           <CardAction className="space-y-0.5 text-right text-sm">
@@ -214,32 +216,38 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
               </TableHeader>
               <TableBody>
                 {campaigns.map((c) => (
-                  <TableRow key={`${c.platform}:${c.id}`}>
-                    <TableCell className="max-w-72 pl-6">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-medium" title={c.name}>
-                          {c.name}
-                        </span>
-                        <CampaignStateBadge state={c.state} />
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {c.platform === "meta" ? "Meta" : "Google"}
-                      {c.type ? ` · ${c.type}` : ""}
-                    </TableCell>
-                    <Num value={inr.format(c.spend)} />
-                    <Num value={formatNumber(c.impressions)} />
-                    <Num value={formatNumber(c.clicks)} />
-                    <Num value={pct(ratio(c.clicks, c.impressions))} />
-                    {view === "installs" ? (
+                  <CampaignRow
+                    key={`${c.platform}:${c.id}`}
+                    name={c.name}
+                    groupCount={c.groups.length}
+                    groupKind={c.groups[0]?.kind}
+                    badge={<CampaignStateBadge state={c.state} />}
+                    cells={
                       <>
-                        <Num value={installs(c.installs)} muted={c.installs === null} />
-                        <Num value={money(ratio(c.spend, c.installs))} last />
+                        <TableCell className="text-muted-foreground">
+                          {c.platform === "meta" ? "Meta" : "Google"}
+                          {c.type ? ` · ${c.type}` : ""}
+                        </TableCell>
+                        <MetricCells row={c} view={view} />
                       </>
-                    ) : (
-                      <Num value={money(ratio(c.spend, c.clicks))} last />
-                    )}
-                  </TableRow>
+                    }
+                  >
+                    {c.groups.map((g) => (
+                      <TableRow key={g.id} className="bg-muted/40 text-muted-foreground">
+                        <TableCell className="min-w-64 pl-12 whitespace-normal">
+                          <div className="border-l-2 border-primary/40 pl-3">
+                            <span className="block text-xs">{titleCase(g.kind)}</span>
+                            <div className="flex items-start gap-2">
+                              <span className="text-foreground">{g.name}</span>
+                              <CampaignStateBadge state={g.state} />
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell />
+                        <MetricCells row={g} view={view} />
+                      </TableRow>
+                    ))}
+                  </CampaignRow>
                 ))}
               </TableBody>
             </Table>
@@ -517,6 +525,27 @@ function dataUpTo(p: PlatformSummary) {
   if (!p.through) return "—";
   return p.updatedAt && istDay(p.updatedAt) === p.through ? istDateTime(p.updatedAt) : shortDate(p.through);
 }
+
+/** The number cells of a campaign or group row. */
+function MetricCells({ row, view }: { row: Pick<OverviewCampaign, "spend" | "impressions" | "clicks" | "installs">; view: CampaignKind }) {
+  return (
+    <>
+      <Num value={inr.format(row.spend)} />
+      <Num value={formatNumber(row.impressions)} />
+      <Num value={formatNumber(row.clicks)} />
+      <Num value={pct(ratio(row.clicks, row.impressions))} />
+      {view === "installs" ? (
+        <>
+          <Num value={installs(row.installs)} muted={row.installs === null} />
+          <Num value={money(ratio(row.spend, row.installs))} last />
+        </>
+      ) : (
+        <Num value={money(ratio(row.spend, row.clicks))} last />
+      )}
+    </>
+  );
+}
+
 function Num({ value, muted = false, last = false }: { value: string; muted?: boolean; last?: boolean }) {
   return (
     <TableCell className={`text-right tabular-nums whitespace-nowrap${last ? " pr-6" : ""}${muted ? " text-muted-foreground" : ""}`}>

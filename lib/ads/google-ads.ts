@@ -13,7 +13,7 @@ import { metaAdsSyncedAt } from "@/lib/ads/meta-ads-sync";
  * (GOOGLE_OAUTH_CLIENT_ID / _SECRET), so in that Cloud project:
  * - APIs & Services → enable "Google Ads API". That gives Test access (test accounts only).
  * - console.cloud.google.com/google/ads-apis/overview → Upgrade access level → Apply for Explorer.
- *   Explorer reads real accounts, 2,880 operations a day; one read of a date range is 15.
+ *   Explorer reads real accounts, 2,880 operations a day; one read of a date range is 17.
  * - A refresh token for a Google login that can see the ad account, with the scope
  *   https://www.googleapis.com/auth/adwords (made once in the OAuth Playground): GOOGLE_ADS_REFRESH_TOKEN.
  * - GOOGLE_ADS_CUSTOMER_ID: the ad account's ID (123-456-7890, top right in Google Ads).
@@ -87,7 +87,8 @@ type Row = {
     primaryStatusReasons?: string[];
   };
   conversionAction?: { resourceName?: string; type?: string };
-  assetGroup?: { id?: string; name?: string; status?: string };
+  assetGroup?: { id?: string; name?: string; status?: string; primaryStatus?: string; primaryStatusReasons?: string[] };
+  adGroup?: { id?: string; name?: string; status?: string; primaryStatus?: string; primaryStatusReasons?: string[] };
   geoTargetConstant?: { id?: string; name?: string; canonicalName?: string };
   segments?: {
     date?: string;
@@ -128,7 +129,7 @@ const num = (v: string | number | undefined) => (v === undefined ? 0 : Number(v)
  * Not all_conversions: that also counts Play installs Google loosely ties to non-app campaigns
  * (Performance Max "Clicks" ads), which Google itself doesn't show as installs, and those people
  * already reach us through the tracked /r/google link. Google won't give that metric for locations
- * or asset groups; there we read conversions, which for installs is the same number.
+ * or for ad groups and asset groups; there we read conversions, which for installs is the same number.
  */
 const INSTALLS = "metrics.biddable_app_install_conversions";
 const INSTALLS_BY_PLACE = "metrics.conversions";
@@ -162,6 +163,9 @@ export type GoogleConversionAction = {
 /** One row of a breakdown (network, city, asset group): Google's numbers, installs as in GoogleDay. */
 export type GoogleBreakdown = { key: string; name: string; status: string; cost: number; impressions: number; clicks: number; installs: number };
 
+/** A group inside a campaign: an ad group, or for Performance Max an asset group. `key` is its ID. */
+export type GoogleGroup = GoogleBreakdown & { campaignId: string; kind: "adGroup" | "assetGroup" };
+
 export type GoogleAdsReport = {
   account: { name: string; currency: string; timezone: string; status: string };
   totals: GoogleTotals;
@@ -177,7 +181,9 @@ export type GoogleAdsReport = {
   /** Where the people were (Google's matched locations), most spent first. */
   cities: GoogleBreakdown[];
   /** Performance Max / Demand Gen asset groups, most spent first. */
-  assetGroups: GoogleBreakdown[];
+  assetGroups: GoogleGroup[];
+  /** Ad groups (App, Search, Display campaigns...), most spent first. */
+  adGroups: GoogleGroup[];
 };
 
 const ZERO: GoogleTotals = { cost: 0, impressions: 0, clicks: 0, conversions: 0, conversionsValue: 0 };
@@ -210,6 +216,23 @@ export async function readGoogleCampaignStatuses() {
     primaryStatus: c?.primaryStatus ?? "",
     reasons: c?.primaryStatusReasons ?? [],
   }));
+}
+
+/** Every ad group's and asset group's status right now, like readGoogleCampaignStatuses. */
+export async function readGoogleGroupStatuses() {
+  const token = await accessToken();
+  const [adGroups, assetGroups] = await Promise.all([
+    search(token, "SELECT ad_group.id, ad_group.status, ad_group.primary_status, ad_group.primary_status_reasons FROM ad_group"),
+    search(token, "SELECT asset_group.id, asset_group.status, asset_group.primary_status, asset_group.primary_status_reasons FROM asset_group"),
+  ]);
+  const toStatus = (kind: GoogleGroup["kind"], g: Row["adGroup"]) => ({
+    kind,
+    id: g?.id ?? "",
+    status: g?.status ?? "",
+    primaryStatus: g?.primaryStatus ?? "",
+    reasons: g?.primaryStatusReasons ?? [],
+  });
+  return [...adGroups.map((r) => toStatus("adGroup", r.adGroup)), ...assetGroups.map((r) => toStatus("assetGroup", r.assetGroup))];
 }
 
 /** Google's customer.status. Anything but ENABLED is shown on the page. */
@@ -264,7 +287,7 @@ function cityName(c: Row["geoTargetConstant"]) {
 }
 
 /**
- * Google's numbers per key (network, city, asset group), from a metrics query and a query of
+ * Google's numbers per key (network, city, ad group, asset group), from a metrics query and a query of
  * install conversions split the same way (Google can't give cost and conversion actions together).
  */
 function breakdown(metricRows: Row[], installRows: Row[], keyOf: (row: Row) => string | undefined, isInstall: (row: Row) => boolean) {
@@ -296,7 +319,7 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
   const onlyDownloads = `${now} AND segments.conversion_action_category = '${INSTALL_CATEGORY}'`;
   const [
     customer, total, prevTotal, days, campaigns, actions, actionTypes, installRows,
-    networkRows, networkInstalls, cityRows, cityInstalls, groupRows, groupInstalls, channelDays,
+    networkRows, networkInstalls, cityRows, cityInstalls, assetGroupRows, assetGroupInstalls, adGroupRows, adGroupInstalls, channelDays,
   ] = await Promise.all([
     search(token, "SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, customer.status FROM customer"),
     search(token, `SELECT ${METRICS} FROM customer WHERE ${now}`),
@@ -321,9 +344,14 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
     search(token, `SELECT segments.geo_target_city, ${installsOnly(INSTALLS_BY_PLACE)} FROM geographic_view WHERE ${onlyDownloads}`),
     search(
       token,
-      `SELECT asset_group.id, asset_group.name, asset_group.status, metrics.cost_micros, metrics.impressions, metrics.clicks FROM asset_group WHERE ${now}`,
+      `SELECT campaign.id, asset_group.id, asset_group.name, asset_group.status, metrics.cost_micros, metrics.impressions, metrics.clicks FROM asset_group WHERE ${now}`,
     ),
     search(token, `SELECT asset_group.id, ${installsOnly(INSTALLS_BY_PLACE)} FROM asset_group WHERE ${onlyDownloads}`),
+    search(
+      token,
+      `SELECT campaign.id, ad_group.id, ad_group.name, ad_group.status, metrics.cost_micros, metrics.impressions, metrics.clicks FROM ad_group WHERE ${now}`,
+    ),
+    search(token, `SELECT ad_group.id, ${installsOnly(INSTALLS_BY_PLACE)} FROM ad_group WHERE ${onlyDownloads}`),
     search(token, `SELECT segments.date, campaign.advertising_channel_type, metrics.cost_micros FROM campaign WHERE ${now}`),
   ]);
   const appCostByDay = new Map<string, number>();
@@ -401,12 +429,18 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
       cities.push({ key: "", name: "City not known", status: "", ...gap });
     }
   }
-  const groupInfo = new Map(groupRows.map((r) => [r.assetGroup?.id, r.assetGroup]));
-  const assetGroups = breakdown(groupRows, groupInstalls, (r) => r.assetGroup?.id, isOurInstall).map((g) => ({
-    ...g,
-    name: groupInfo.get(g.key)?.name || "(no name)",
-    status: groupInfo.get(g.key)?.status ?? "",
-  }));
+  const groupsOf = (kind: GoogleGroup["kind"], metricRows: Row[], installs: Row[]): GoogleGroup[] => {
+    const info = new Map(metricRows.map((r) => [r[kind]?.id, r]));
+    return breakdown(metricRows, installs, (r) => r[kind]?.id, isOurInstall).map((g) => ({
+      ...g,
+      kind,
+      campaignId: info.get(g.key)?.campaign?.id ?? "",
+      name: info.get(g.key)?.[kind]?.name || "(no name)",
+      status: info.get(g.key)?.[kind]?.status ?? "",
+    }));
+  };
+  const assetGroups = groupsOf("assetGroup", assetGroupRows, assetGroupInstalls);
+  const adGroups = groupsOf("adGroup", adGroupRows, adGroupInstalls);
 
 
   return {
@@ -446,6 +480,7 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
     networks,
     cities,
     assetGroups,
+    adGroups,
   };
 }
 
@@ -462,10 +497,11 @@ function byDayOf(rows: Row[]) {
 /**
  * The saved copy for this range, read from Google first when it's older than the last Meta Ads sync
  * (or a Fetch now), so Google and Meta show the same moment. Before Meta's first sync: once a day.
- * The "v11" keys hold App-campaign spend per day and installs (also per campaign) as Google's Installs column counts them; older copies are never read.
+ * The "v12" keys hold App-campaign spend per day, installs (also per campaign) as Google's Installs column counts them, and
+ * the ad groups and asset groups with their campaign; older copies are never read.
  */
 const readLoadGoogleAds = async (range: StoreRange) =>
-  snapshot(GOOGLE_ADS_PLATFORM, `google-ads:v11:${range.from}:${range.to}`, () => readGoogleAds(range), {
+  snapshot(GOOGLE_ADS_PLATFORM, `google-ads:v12:${range.from}:${range.to}`, () => readGoogleAds(range), {
     freshFrom: await metaAdsSyncedAt().catch(() => null),
   });
 
@@ -478,4 +514,4 @@ export const GOOGLE_LINK_CODE = "google";
 export const getGoogleResults = (range: StoreRange) => getLinkResults(GOOGLE_LINK_CODE, range);
 
 // Cached in Redis; see lib/cache.ts.
-export const loadGoogleAds = cached("google-ads:loadGoogleAds:v11", readLoadGoogleAds, { tags: ["ads"], ttl: ADS_TTL });
+export const loadGoogleAds = cached("google-ads:loadGoogleAds:v12", readLoadGoogleAds, { tags: ["ads"], ttl: ADS_TTL });
