@@ -14,9 +14,11 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { DailyTable, cost, count, percent, spent } from "@/components/app-users/daily-table";
+import { InstalledView, StoresSynced } from "@/components/app-users/installed-view";
 import { InstallsChart } from "@/components/app-users/installs-chart";
 import { SignupsChart } from "@/components/app-users/signups-chart";
 import { AppUsersSyncButton } from "@/components/app-users/sync-button";
+import { AppUsersTabs, parseAppUsersTab } from "@/components/app-users/view-tabs";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
@@ -27,7 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { getInstallsComparison } from "@/lib/app-users/comparison";
 import { appUsersSyncStatus, syncAppUsersIfStale } from "@/lib/app-users/sync";
 import { routes } from "@/lib/routes";
-import { parseStoreRange } from "@/lib/stores/range";
+import { parseStoreRange, type StoreRange } from "@/lib/stores/range";
 import { indiaToday } from "@/lib/stores/shared";
 
 const DESCRIPTION = "Store downloads, ad installs and new accounts in the DailyMattr app, side by side for every day.";
@@ -41,13 +43,21 @@ export default function AppUsersPage({ searchParams }: PageProps<"/dridha/app-us
   return (
     <>
       <PageHeader title="App Users" description={DESCRIPTION}>
-        <AppUsersSyncButton />
+        <Suspense>
+          <HeaderAction searchParams={searchParams} />
+        </Suspense>
       </PageHeader>
       <Suspense fallback={<AppUsersSkeleton />}>
         <AppUsersView searchParams={searchParams} />
       </Suspense>
     </>
   );
+}
+
+/** "Sync now" reads the app users; the other tab's store reports are copied by themselves, so it says when. */
+async function HeaderAction({ searchParams }: Pick<PageProps<"/dridha/app-users">, "searchParams">) {
+  await connection();
+  return parseAppUsersTab((await searchParams).tab) === "installed" ? <StoresSynced /> : <AppUsersSyncButton />;
 }
 
 function AppUsersSkeleton() {
@@ -67,8 +77,24 @@ function AppUsersSkeleton() {
 async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users">, "searchParams">) {
   // Ranges are relative to today, and sign-ups come in during the day, so today is included.
   await connection();
+  const params = await searchParams;
   const today = indiaToday();
-  const range = parseStoreRange(await searchParams, today, { defaultKey: "all", endLagDays: 0 });
+  const tab = parseAppUsersTab(params.tab);
+  const range = parseStoreRange(params, today, { defaultKey: "all", endLagDays: 0 });
+  return (
+    <>
+      <AppUsersTabs tab={tab} range={range} />
+      {tab === "installed" ? (
+        // Nothing is known after today.
+        <InstalledView range={range.to > today && range.from <= today ? parseStoreRange({ from: range.from, to: today }) : range} />
+      ) : (
+        <UsersView range={range} today={today} />
+      )}
+    </>
+  );
+}
+
+async function UsersView({ range, today }: { range: StoreRange; today: string }) {
   const allTime = range.key === "all";
   // Picks up the newest sign-ups first when the saved copy is more than a few minutes old.
   await syncAppUsersIfStale();

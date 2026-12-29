@@ -1,14 +1,14 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ComparisonTotals, InstallsComparison } from "@/lib/app-users/comparison";
 
-const shortDate = (day: string, withYear: boolean) =>
+export const shortDate = (day: string, withYear: boolean) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en", {
     month: "short",
     day: "numeric",
     year: withYear ? "numeric" : undefined,
     timeZone: "UTC",
   });
-const weekday = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { weekday: "short", timeZone: "UTC" });
+export const weekday = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { weekday: "short", timeZone: "UTC" });
 
 /** Google can split one install between ads, so its counts can have decimals. */
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
@@ -24,18 +24,25 @@ export const spent = (n: number | null) => (n === null ? "—" : whole.format(n)
 export const cost = (n: number | null) => (n === null ? "—" : exact.format(n));
 
 /** The line between the groups of columns. */
-const EDGE = "border-l-2 border-border";
-const GROUP = "text-center text-xs font-medium whitespace-nowrap text-muted-foreground uppercase";
+export const EDGE = "border-l-2 border-border";
+export const GROUP = "text-center text-xs font-medium whitespace-nowrap text-muted-foreground uppercase";
 
 /**
- * Every number of the page per day: store downloads, ad installs, app users by platform and by
- * referral code, and what the ads cost. Newest first, with the total on top so a long range doesn't hide it.
- *
- * The table's own container scrolls both ways, so the headings stick to its top and the dates to its
+ * A table whose own container scrolls both ways, so the headings stick to its top and the dates to its
  * left. Lines are on the cells, not the rows: shared (collapsed) borders would scroll away from them.
  * Heading and date cells have solid backgrounds, so the rest scrolls out of sight underneath; the
  * first heading row's shadows, in the same color, and the dates' 1px overhang close hairlines that
  * show at some zoom levels.
+ */
+export const STICKY_SCROLL = "[&>[data-slot=table-container]]:max-h-[40rem] [&>[data-slot=table-container]]:overflow-y-auto";
+export const STICKY_TABLE =
+  "border-separate border-spacing-0 [&_tbody_tr:last-child_td]:border-b-0 [&_td]:border-b [&_td]:px-4 [&_td]:py-2.5 [&_th]:border-b [&_th]:px-4 [&_tr>:first-child]:sticky [&_tr>:first-child]:-left-px [&_tr>:first-child]:z-1 [&_tr>:first-child]:border-r-2";
+export const STICKY_HEADER =
+  "sticky top-0 z-10 bg-card [&_th]:bg-card [&_tr:first-child_th]:shadow-[0_2px_0_0_var(--card),0_-2px_0_0_var(--card)]";
+
+/**
+ * Every number of the page per day: store downloads, ad installs, app users by platform and by
+ * referral code, and what the ads cost. Newest first, with the total on top so a long range doesn't hide it.
  */
 export function DailyTable({
   days,
@@ -46,9 +53,9 @@ export function DailyTable({
   // The page's heading has the year; the rows only need it when there are two.
   const withYear = days[0]?.date.slice(0, 4) !== days.at(-1)?.date.slice(0, 4);
   return (
-    <div className="[&>[data-slot=table-container]]:max-h-[40rem] [&>[data-slot=table-container]]:overflow-y-auto">
-      <Table className="border-separate border-spacing-0 [&_tbody_tr:last-child_td]:border-b-0 [&_td]:border-b [&_td]:px-4 [&_td]:py-2.5 [&_th]:border-b [&_th]:px-4 [&_tr>:first-child]:sticky [&_tr>:first-child]:-left-px [&_tr>:first-child]:z-1 [&_tr>:first-child]:border-r-2">
-        <TableHeader className="sticky top-0 z-10 bg-card [&_th]:bg-card [&_tr:first-child_th]:shadow-[0_2px_0_0_var(--card),0_-2px_0_0_var(--card)]">
+    <div className={STICKY_SCROLL}>
+      <Table className={STICKY_TABLE}>
+        <TableHeader className={STICKY_HEADER}>
           <TableRow className="hover:bg-transparent">
             <TableHead />
             <TableHead colSpan={3} className={GROUP}>Store downloads</TableHead>
