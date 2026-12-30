@@ -3,7 +3,7 @@
 import { Suspense, useTransition } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LogOutIcon, UploadIcon, UsersIcon } from "lucide-react";
+import { LogOutIcon, MessageCircleIcon, UploadIcon, UsersIcon } from "lucide-react";
 import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -35,6 +35,7 @@ type NavItem = { href: string; label: string };
 /** Sections opened from the avatar menu instead of the tab bar. */
 const MENU_SECTIONS: { key: Section; icon: typeof UploadIcon }[] = [
   { key: "import", icon: UploadIcon },
+  { key: "whatsapp", icon: MessageCircleIcon },
   { key: "users", icon: UsersIcon },
 ];
 const MENU_KEYS = new Set<Section>(MENU_SECTIONS.map((s) => s.key));

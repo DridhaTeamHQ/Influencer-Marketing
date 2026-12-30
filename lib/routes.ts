@@ -19,6 +19,8 @@ export const routes = {
   ads: `${ADMIN_BASE}/ads`,
   /** Sign-ups in the DailyMattr app per day, iOS and Android, read from the DailyMattr admin API. */
   appUsers: `${ADMIN_BASE}/app-users`,
+  /** The linked WhatsApp number, who gets the ads report on it, and when. */
+  whatsapp: `${ADMIN_BASE}/whatsapp`,
   /** Dashboard logins and their roles. */
   users: `${ADMIN_BASE}/users`,
   login: `${ADMIN_BASE}/login`,

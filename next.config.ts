@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   // Reads Play's store pages with Node's http stack; load it as is rather than bundling it.
-  serverExternalPackages: ["google-play-scraper"],
+  // Baileys (WhatsApp) uses Node-only packages and a WebAssembly file; don't bundle it either.
+  serverExternalPackages: ["google-play-scraper", "baileys"],
   // Thumbnail proxy requests carry very long CDN URLs and flood the dev terminal.
   logging: {
     incomingRequests: { ignore: [/\/social\/[^/]+\/image/] },

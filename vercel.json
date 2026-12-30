@@ -5,6 +5,7 @@
     { "path": "/api/cron/stores", "schedule": "0 4 * * *" },
     { "path": "/api/cron/store-charts", "schedule": "30 4 * * *" },
     { "path": "/api/cron/meta-ads", "schedule": "0 5 * * *" },
-    { "path": "/api/cron/app-users", "schedule": "30 5 * * *" }
+    { "path": "/api/cron/app-users", "schedule": "30 5 * * *" },
+    { "path": "/api/cron/whatsapp-report", "schedule": "30 * * * *" }
   ]
 }

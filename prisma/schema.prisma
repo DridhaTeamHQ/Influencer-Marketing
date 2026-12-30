@@ -448,3 +448,66 @@ model AppUser {
 
   @@index([joinedAt])
 }
+
+/// How often a WhatsApp report is sent.
+enum ScheduleFrequency {
+  DAILY
+  WEEKLY
+}
+
+/// The linked WhatsApp number's login (one row, id "default"), so a restart needs no new QR scan.
+/// See lib/whatsapp/auth-state.ts.
+model WhatsappAuth {
+  id          String   @id @default("default")
+  /// Baileys credentials, encrypted (lib/social/token-crypto.ts). Whoever has them can use the number.
+  creds       String
+  /// The linked number, digits only.
+  phoneNumber String?
+  updatedAt   DateTime @updatedAt
+}
+
+/// Baileys' encryption keys for the linked number, one per row, values encrypted like the credentials.
+model WhatsappKey {
+  type  String
+  id    String
+  value String
+
+  @@id([type, id])
+}
+
+/// Held (one row) while something is connected to WhatsApp: two connections with one login throw each
+/// other out. The holder keeps pushing `expiresAt` on, so a crashed one frees it. See lib/whatsapp/lock.ts.
+model WhatsappLock {
+  id        String   @id @default("default")
+  owner     String
+  /// "link" (showing a QR) or "send".
+  purpose   String
+  expiresAt DateTime
+}
+
+/// A number that gets the ads report. Every active one gets every report.
+model WhatsappRecipient {
+  id        String   @id @default(cuid())
+  /// Digits only with the country code, e.g. "919876543210".
+  number    String   @unique
+  label     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+/// When the ads report is sent, in India time.
+model WhatsappSchedule {
+  id         String            @id @default(cuid())
+  /// The on/off switch.
+  enabled    Boolean           @default(true)
+  frequency  ScheduleFrequency
+  /// 0-23.
+  hour       Int
+  /// 0 (Sunday) to 6; null for daily.
+  weekday    Int?
+  /// India date (YYYY-MM-DD) of the last send, so each day is sent once even with two servers running.
+  lastSentOn String?
+  /// What happened last time, e.g. "Dec 30, 11:00 AM: Sent to 2 of 2 numbers".
+  lastResult String?
+  createdAt  DateTime          @default(now())
+}
