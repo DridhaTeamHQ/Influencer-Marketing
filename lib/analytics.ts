@@ -5,6 +5,8 @@ import { cached, CLICKS_TTL } from "@/lib/cache";
 
 export const RANGES = { "7d": 7, "30d": 30, "90d": 90 } as const;
 export type RangeKey = keyof typeof RANGES;
+/** A quick range up to now, or any dates: inclusive YYYY-MM-DD, as UTC days like everything here. */
+export type ClickRange = RangeKey | { from: string; to: string };
 
 export function parseRange(value: string | string[] | undefined): RangeKey {
   return typeof value === "string" && value in RANGES ? (value as RangeKey) : "30d";
@@ -14,12 +16,14 @@ function startOfUtcDay(date: Date) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
-function rangeBounds(range: RangeKey) {
-  const days = RANGES[range];
-  const now = new Date();
-  const start = startOfUtcDay(new Date(now.getTime() - (days - 1) * 86_400_000));
+/** `end` is the first moment after the range; quick ranges have none, they run up to now. */
+function rangeBounds(range: ClickRange) {
+  const quick = typeof range === "string";
+  const days = quick ? RANGES[range] : Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) + 1;
+  const start = quick ? startOfUtcDay(new Date(Date.now() - (days - 1) * 86_400_000)) : new Date(`${range.from}T00:00:00Z`);
+  const end = quick ? undefined : new Date(start.getTime() + days * 86_400_000);
   const prevStart = new Date(start.getTime() - days * 86_400_000);
-  return { days, start, prevStart };
+  return { days, start, end, prevStart };
 }
 
 type Filter = { influencerId?: string };
@@ -30,6 +34,9 @@ function influencerClause(filter: Filter) {
     ? Prisma.sql`AND c."linkId" IN (SELECT id FROM "Link" WHERE "influencerId" = ${filter.influencerId})`
     : Prisma.empty;
 }
+
+/** SQL fragment that stops clicks (alias c) at the end of the range, if it has one. */
+const endClause = (end: Date | undefined) => (end ? Prisma.sql`AND c."createdAt" < ${end}` : Prisma.empty);
 
 // ---------- Headline numbers ----------
 
@@ -54,8 +61,8 @@ type SummaryRow = {
  * Every headline number for the period and the period before it, in a single query.
  * Android and iOS are tracked on their own; everything else (Windows, Mac, …) counts as "others".
  */
-async function readGetSummary(range: RangeKey, filter: Filter = {}) {
-  const { start, prevStart } = rangeBounds(range);
+async function readGetSummary(range: ClickRange, filter: Filter = {}) {
+  const { start, end, prevStart } = rangeBounds(range);
   const today = startOfUtcDay(new Date());
 
   const [row] = await prisma.$queryRaw<SummaryRow[]>`
@@ -77,7 +84,7 @@ async function readGetSummary(range: RangeKey, filter: Filter = {}) {
     FROM (
       SELECT *, "createdAt" >= ${start} AS cur FROM "Click"
     ) c
-    WHERE c."isBot" = false AND c."createdAt" >= ${prevStart} ${influencerClause(filter)}`;
+    WHERE c."isBot" = false AND c."createdAt" >= ${prevStart} ${endClause(end)} ${influencerClause(filter)}`;
 
   const others = row.clicks - row.android - row.ios;
   const prevOthers = row.prevClicks - row.prevAndroid - row.prevIos;
@@ -96,8 +103,8 @@ export type DailyPoint = {
   signups: number;
 };
 
-async function readGetDailyClicks(range: RangeKey, filter: Filter = {}): Promise<DailyPoint[]> {
-  const { days, start } = rangeBounds(range);
+async function readGetDailyClicks(range: ClickRange, filter: Filter = {}): Promise<DailyPoint[]> {
+  const { days, start, end } = rangeBounds(range);
 
   const [rows, signupRows] = await Promise.all([
     prisma.$queryRaw<{ day: Date; clicks: number; android: number; ios: number; unique: number }[]>`
@@ -107,11 +114,11 @@ async function readGetDailyClicks(range: RangeKey, filter: Filter = {}): Promise
              count(*) FILTER (WHERE c.device = 'IOS')::int AS ios,
              count(DISTINCT c."visitorId")::int AS "unique"
       FROM "Click" c
-      WHERE c."isBot" = false AND c."createdAt" >= ${start} ${influencerClause(filter)}
+      WHERE c."isBot" = false AND c."createdAt" >= ${start} ${endClause(end)} ${influencerClause(filter)}
       GROUP BY 1`,
     prisma.signupCount.groupBy({
       by: ["date"],
-      where: signupWhere(start, undefined, filter),
+      where: signupWhere(start, end, filter),
       _sum: { count: true },
     }),
   ]);
@@ -141,16 +148,16 @@ async function readGetDailyClicks(range: RangeKey, filter: Filter = {}): Promise
 
 async function readGetTopValues(
   field: "country" | "referrer" | "browser",
-  range: RangeKey,
+  range: ClickRange,
   filter: Filter = {},
   limit = 5,
 ) {
-  const { start } = rangeBounds(range);
+  const { start, end } = rangeBounds(range);
   const rows = await prisma.click.groupBy({
     by: [field],
     where: {
       isBot: false,
-      createdAt: { gte: start },
+      createdAt: { gte: start, lt: end },
       ...(filter.influencerId ? { link: { influencerId: filter.influencerId } } : {}),
     },
     _count: { _all: true },
@@ -174,8 +181,8 @@ export type LeaderboardRow = {
 };
 
 /** Influencers ranked by clicks in the period, with their platform split and signups. */
-async function readGetLeaderboard(range: RangeKey, limit = 10) {
-  const { start } = rangeBounds(range);
+async function readGetLeaderboard(range: ClickRange, limit = 10) {
+  const { start, end } = rangeBounds(range);
   return prisma.$queryRaw<LeaderboardRow[]>`
     WITH clicks AS (
       SELECT l."influencerId",
@@ -184,13 +191,13 @@ async function readGetLeaderboard(range: RangeKey, limit = 10) {
              count(*) FILTER (WHERE c.device = 'IOS')::int AS ios
       FROM "Click" c
       JOIN "Link" l ON l.id = c."linkId"
-      WHERE c."isBot" = false AND c."createdAt" >= ${start}
+      WHERE c."isBot" = false AND c."createdAt" >= ${start} ${endClause(end)}
       GROUP BY 1
     ),
     signups AS (
       SELECT "influencerId", sum(count)::int AS signups
       FROM "SignupCount"
-      WHERE date >= ${start}::date
+      WHERE date >= ${start}::date ${end ? Prisma.sql`AND date < ${end}::date` : Prisma.empty}
       GROUP BY 1
     )
     SELECT i.id, i.name, i.handle,
@@ -304,10 +311,10 @@ async function sumSignups(from: Date, to: Date | undefined, filter: Filter) {
   return _sum.count ?? 0;
 }
 
-async function readGetSignupSummary(range: RangeKey, filter: Filter = {}) {
-  const { start, prevStart } = rangeBounds(range);
+async function readGetSignupSummary(range: ClickRange, filter: Filter = {}) {
+  const { start, end, prevStart } = rangeBounds(range);
   const [signups, prevSignups] = await Promise.all([
-    sumSignups(start, undefined, filter),
+    sumSignups(start, end, filter),
     sumSignups(prevStart, start, filter),
   ]);
   return { signups, prevSignups };

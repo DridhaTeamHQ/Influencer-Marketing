@@ -130,6 +130,10 @@
   html {
     @apply font-sans;
   }
+  /* The Dashboard's views differ in height: keep room for the scrollbar, or the page jumps when switching. */
+  html:has([data-slot="result-tabs"]) {
+    scrollbar-gutter: stable;
+  }
 }
 
 /* While a filter (PendingNav) loads new data: a moving bar at the top and faded, locked content. */

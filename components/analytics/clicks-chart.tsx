@@ -45,7 +45,7 @@ export function ClicksChart({ data }: { data: DailyPoint[] }) {
           minTickGap={24}
           tickFormatter={shortDate}
         />
-        <YAxis tickLine={false} axisLine={false} width={32} allowDecimals={false} />
+        <YAxis tickLine={false} axisLine={false} width={44} allowDecimals={false} />
         <ChartTooltip
           cursor={false}
           content={<ChartTooltipContent indicator="dot" labelFormatter={(v) => shortDate(String(v))} />}
@@ -58,7 +58,9 @@ export function ClicksChart({ data }: { data: DailyPoint[] }) {
             stroke={`var(--color-${key})`}
             fill={`url(#fill-${key})`}
             strokeWidth={key === "others" ? 1.5 : 2}
-            strokeDasharray={key === "others" ? "4 4" : undefined}
+            // A single day is only a dot, too small to dash.
+            strokeDasharray={key === "others" && data.length > 1 ? "4 4" : undefined}
+            isAnimationActive={false}
           />
         ))}
         <ChartLegend content={<ChartLegendContent />} />

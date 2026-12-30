@@ -11,6 +11,37 @@ const ACCENTS = {
   signups: "bg-chart-4/25 text-foreground",
 } as const;
 
+/** "↗ 12%" in green or red; null means "new": there was nothing before. `invert`: for costs, where a drop is good. */
+export function ChangeBadge({ change, invert = false }: { change: number | null; invert?: boolean }) {
+  const good = change === null || (invert ? change < 0 : change > 0);
+  const bad = change !== null && (invert ? change > 0 : change < 0);
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium",
+        good
+          ? "bg-primary/10 text-primary dark:bg-primary/30 dark:text-primary-foreground"
+          : bad
+            ? "bg-destructive/10 text-destructive"
+            : "bg-muted text-foreground",
+      )}
+    >
+      {change === null ? (
+        "New"
+      ) : (
+        <>
+          {change > 0 ? (
+            <ArrowUpRightIcon className="size-3" />
+          ) : change < 0 ? (
+            <ArrowDownRightIcon className="size-3" />
+          ) : null}
+          {Math.abs(change) > 999 ? ">999" : Math.abs(change)}%
+        </>
+      )}
+    </span>
+  );
+}
+
 export function StatCard({
   label,
   value,
@@ -33,8 +64,6 @@ export function StatCard({
   /** For costs: a drop is good (green) and a rise is bad (red). */
   invert?: boolean;
 }) {
-  const good = change === null || (change !== undefined && (invert ? change < 0 : change > 0));
-  const bad = change != null && (invert ? change > 0 : change < 0);
   return (
     <Card>
       <CardHeader>
@@ -57,31 +86,7 @@ export function StatCard({
         )}
       </CardHeader>
       <CardContent className="flex items-start gap-1.5 text-xs text-muted-foreground">
-        {change !== undefined && (
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium",
-              good
-                ? "bg-primary/10 text-primary dark:bg-primary/30 dark:text-primary-foreground"
-                : bad
-                  ? "bg-destructive/10 text-destructive"
-                  : "bg-muted text-foreground",
-            )}
-          >
-            {change === null ? (
-              "New"
-            ) : (
-              <>
-                {change > 0 ? (
-                  <ArrowUpRightIcon className="size-3" />
-                ) : change < 0 ? (
-                  <ArrowDownRightIcon className="size-3" />
-                ) : null}
-                {Math.abs(change) > 999 ? ">999" : Math.abs(change)}%
-              </>
-            )}
-          </span>
-        )}
+        {change !== undefined && <ChangeBadge change={change} invert={invert} />}
         {hint && <span className="min-w-0">{hint}</span>}
       </CardContent>
     </Card>

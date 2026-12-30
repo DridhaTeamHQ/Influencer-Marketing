@@ -39,6 +39,11 @@ export type ComparisonTotals = {
   referred: number | null;
   /** Spend on install campaigns (Meta + Google); on a single day, null when one of them has none saved. */
   spend: number | null;
+  /** The part of `spend` of each platform. */
+  metaSpend: number | null;
+  googleSpend: number | null;
+  /** Spend on clicks campaigns: never part of `spend` or of the costs. */
+  clicksSpend: number | null;
   costPerInstall: number | null;
   costPerUser: number | null;
   /** The accounts `costPerUser` divides by: those of days with install spend. */
@@ -86,7 +91,7 @@ function costsOf(days: CostInput[]) {
   };
 }
 
-function totalsOf(days: ComparisonDay[]): ComparisonTotals {
+export function totalsOf(days: ComparisonDay[]): ComparisonTotals {
   const sum = (key: keyof ComparisonTotals) => sumOf(days.map((d) => d[key]));
   const [play, apple, meta, google] = [sum("play"), sum("apple"), sum("meta"), sum("google")];
   return {
@@ -101,8 +106,20 @@ function totalsOf(days: ComparisonDay[]): ComparisonTotals {
     ios: sum("ios"),
     unknown: sum("unknown"),
     referred: sum("referred"),
+    metaSpend: sum("metaSpend"),
+    googleSpend: sum("googleSpend"),
+    clicksSpend: sum("clicksSpend"),
     ...costsOf(days),
   };
+}
+
+/**
+ * The days every source has numbers for, added up; null when there are none. Without any ad platform
+ * connected (`hasAds` false), the days are still comparable between stores and app users.
+ */
+export function sameDaysOf(days: ComparisonDay[], hasAds: boolean): InstallsComparison["same"] {
+  const same = days.filter((d) => d.downloads !== null && d.users !== null && (d.ads !== null || !hasAds));
+  return same.length ? { from: same[0]!.date, to: same.at(-1)!.date, days: same.length, totals: totalsOf(same) } : null;
 }
 
 /** A store's downloads on a day; a day inside its report without a row had none. */
@@ -128,6 +145,8 @@ export async function getInstallsComparison({
     getAppUserStats({ from: null, to }),
   ]);
   const adsByDay = new Map(ads.days.map((d) => [d.date, d]));
+  const installSpendOn = (key: PlatformKey, day: string) =>
+    ads.included.find((p) => p.key === key)?.days.get(day)?.installSpend ?? null;
   // Days after the newest saved sign-up have no number yet, rather than 0.
   const lastSignup = signups.latestJoinedAt?.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) ?? "";
   const usersByDay = new Map(signups.days.filter((d) => d.date <= lastSignup).map((d) => [d.date, d]));
@@ -156,17 +175,18 @@ export async function getInstallsComparison({
         ios: user?.ios ?? null,
         unknown: user?.unknown ?? null,
         referred: user?.referred ?? null,
+        metaSpend: installSpendOn("meta", day),
+        googleSpend: installSpendOn("google", day),
+        clicksSpend: ad && ad.spend !== null && ad.installSpend !== null ? Math.max(0, ad.spend - ad.installSpend) : null,
         ...costsOf([cost]),
       });
     }
   }
 
-  // Without any ad platform connected, the days are still comparable between stores and app users.
-  const same = days.filter((d) => d.downloads !== null && d.users !== null && (d.ads !== null || !ads.included.length));
   return {
     days,
     totals: totalsOf(days),
-    same: same.length ? { from: same[0]!.date, to: same.at(-1)!.date, days: same.length, totals: totalsOf(same) } : null,
+    same: sameDaysOf(days, ads.included.length > 0),
     through: { play: play.to, apple: apple.to },
     missing: ads.platforms.flatMap((p) => (p.missing ? [{ key: p.key, label: p.label, reason: p.missing }] : [])),
     saved: signups.saved,
