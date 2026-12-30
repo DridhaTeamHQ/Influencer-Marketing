@@ -2,12 +2,13 @@ import { cost, count, spent } from "@/components/app-users/daily-table";
 import { NoData, PanelHeader, PanelLoading } from "@/components/dashboard/parts";
 import { Section, SideTabs } from "@/components/dashboard/side-tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { PhoneCounts } from "@/lib/ads/overview";
 import type { GrowthSummary } from "@/lib/dashboard/growth";
 import { adGridOf, type AdCell, type AdGrid } from "@/lib/dashboard/platform-costs";
 import { cn } from "@/lib/utils";
 
 /** What the table can show: one button each. */
-const METRICS: { key: keyof AdCell; label: string; format: (n: number | null) => string }[] = [
+const METRICS: { key: Exclude<keyof AdCell, "registered">; label: string; format: (n: number | null) => string }[] = [
   { key: "spend", label: "Budget spent", format: spent },
   { key: "costPerInstall", label: "Cost per install (CPI)", format: cost },
   { key: "costPerUser", label: "Cost per registered user", format: cost },
@@ -34,15 +35,16 @@ export async function AdSpendSection({
 }: {
   growth: Promise<GrowthSummary>;
   /** The sign-ups Meta credits to its own ads. */
-  metaRegistered: Promise<number | null>;
+  metaRegistered: Promise<PhoneCounts | null>;
   href: string;
 }) {
   const [summary, registered] = await Promise.all([growth, metaRegistered]);
   const { totals, platforms, missing } = summary;
   const total = installSpendOf(summary);
-  const grid = adGridOf(platforms, totals, missing.map((m) => m.key));
-  // An account doesn't say which ad brought it, so with both networks on a phone only their total is known.
-  const usersGap = grid.rows.some((row) => row.key !== "total" && row.cells.some((c) => c.spend && c.costPerUser === null));
+  const grid = adGridOf(platforms, totals, missing.map((m) => m.key), registered);
+  /** A network's row in total: the last column. */
+  const totalOf = (key: AdGrid["rows"][number]["key"]) => grid.rows.find((row) => row.key === key)!.cells.at(-1)!;
+  const [meta, google] = [totalOf("meta"), totalOf("google")];
   // Ads whose installs the platform can't see: no cost per install, and they make the totals look expensive.
   const unseen = platforms.flatMap((p) => p.networks.filter((n) => n.spend && n.installs === 0).map((n) => ({ ...n, phone: p.label })));
   return (
@@ -55,7 +57,7 @@ export async function AdSpendSection({
           "Installs are what Google and Meta each count for their own ads. An ad platform can’t see every install, and then its cost per install looks higher.",
           "Google’s app ads are all for Android. Meta’s are split by the platform in the campaign’s name.",
           "No platform is what Meta or Google report without saying Android or iOS.",
-          "Registered users are everyone who joined on days with install ads, also people who came without an ad. The real ad cost per user is higher.",
+          "An app user’s account doesn’t say which ad brought it, so each row of the cost per registered user says how it is counted.",
         ]}
         href={href}
         page="Ads"
@@ -68,21 +70,24 @@ export async function AdSpendSection({
             label: m.label,
             content: (
               <>
-                <MetricTable grid={m.key === "costPerUser" && usersGap ? totalOnly(grid) : grid} metric={m} />
+                <MetricTable grid={m.key === "costPerUser" ? withAllUsers(grid) : grid} metric={m} />
                 {(m.key === "costPerInstall" || m.key === "installs") &&
                   unseen.map((n) => (
                     <p key={`${n.key} ${n.phone}`} className="mt-3 text-xs text-muted-foreground">
                       {n.label} recorded 0 installs for its {n.phone} ads, which cost {spent(n.spend)}. That spend still counts in the totals’ cost per install.
                     </p>
                   ))}
-                {m.key === "costPerUser" && usersGap && (
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    Spend ÷ everyone who registered on days with ads. An account doesn’t show which ad brought the user, so Meta and Google can’t be
-                    split.
-                    {registered && totals.metaSpend
-                      ? ` Meta itself credits ${count(registered)} registered users to its ads: ${cost(totals.metaSpend / registered)} each.`
-                      : ""}
-                  </p>
+                {m.key === "costPerUser" && (
+                  <div className="mt-3 space-y-1 text-xs text-muted-foreground">
+                    {Boolean(meta.spend) && meta.registered !== null && <p>Meta: the {count(meta.registered)} registered users Meta itself credits to its ads.</p>}
+                    {Boolean(google.spend) && google.registered !== null && (
+                      <p>
+                        Google: it reports no registered users, so this counts all {count(google.registered)} who joined on Android on its ad days. Some
+                        came without an ad, so the real cost is higher.
+                      </p>
+                    )}
+                    <p>All users: everyone who registered on days with ads, also without an ad. That’s why it can be lower than the rows above.</p>
+                  </div>
                 )}
               </>
             ),
@@ -101,16 +106,18 @@ export async function AdSpendSection({
   );
 }
 
-const totalOnly = (grid: AdGrid): AdGrid => ({
+/** For the cost per user the last row isn't the two above it added up: it has everyone, also without an ad. */
+const withAllUsers = (grid: AdGrid): AdGrid => ({
   ...grid,
-  rows: grid.rows.filter((row) => row.key === "total").map((row) => ({ ...row, label: "Meta + Google" })),
+  rows: grid.rows.map((row) => (row.key === "total" ? { ...row, label: "All users" } : row)),
 });
 
 /** The number, or in words why there is none. */
 function cellText(cell: AdCell, { key, format }: (typeof METRICS)[number]) {
   if (cell[key] !== null) return format(cell[key]);
   if (cell.spend === 0) return cell.installs ? "No spend" : "No ads";
-  return key === "costPerInstall" && cell.installs === 0 ? "No installs" : "No data";
+  if (key === "costPerInstall" && cell.installs === 0) return "No installs";
+  return key === "costPerUser" && cell.registered === 0 ? "No sign-ups" : "No data";
 }
 
 function MetricTable({ grid, metric }: { grid: AdGrid; metric: (typeof METRICS)[number] }) {

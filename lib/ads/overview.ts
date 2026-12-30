@@ -231,32 +231,37 @@ async function readMetaInstallDays(range: StoreRange): Promise<[string, number][
     .map((date) => [date, byDay.get(date) ?? 0]);
 }
 
+export type PhoneCounts = Record<PhonePlatform, number>;
+
 /**
  * Sign-ups Meta credits to its install campaigns per day ("Registrations completed" in Ads Manager),
- * for each day the per-campaign report covers.
+ * split like readMetaInstallPhoneDays, for each day the per-campaign report covers.
  */
-async function readMetaRegistrationDays(range: StoreRange): Promise<[string, number][]> {
+async function readMetaRegistrationDays(range: StoreRange): Promise<[string, PhoneCounts][]> {
   if (metaAdsMissingEnv().length) return [];
   const accountId = metaAdsAccountId();
   const coverage = (await readMetaAdsSyncState(accountId)).coverage.campaignInstalls;
   if (!coverage) return [];
   const rows = await readMetaAdsDays(accountId, "campaignInstalls", range);
   const objectives = await metaObjectives(accountId, [...new Set(rows.map((r) => r.campaign_id).filter((id): id is string => Boolean(id)))]);
-  const byDay = new Map<string, number>();
+  const none = (): PhoneCounts => ({ android: 0, ios: 0, unknown: 0 });
+  const byDay = new Map<string, PhoneCounts>();
   for (const row of rows) {
     const objective = objectives[row.campaign_id ?? ""];
     if (!row.date_start || (objective && !INSTALL_OBJECTIVES.has(objective))) continue;
     const find = (type: string) => row.actions?.find((a) => a.action_type === type)?.value;
     const n = Number(find("omni_complete_registration") ?? find("complete_registration") ?? 0) || 0;
-    byDay.set(row.date_start, (byDay.get(row.date_start) ?? 0) + n);
+    const day = byDay.get(row.date_start) ?? none();
+    day[phonePlatformOf(row.campaign_name ?? "")] += n;
+    byDay.set(row.date_start, day);
   }
   return rangeDays(range)
     .filter((date) => date >= coverage.from && date <= coverage.to)
-    .map((date) => [date, byDay.get(date) ?? 0]);
+    .map((date) => [date, byDay.get(date) ?? none()]);
 }
 
 // Cached in Redis; see lib/cache.ts.
-export const loadMetaRegistrationDays = cached("ads-overview:metaRegistrationDays", readMetaRegistrationDays, { tags: ["ads"], ttl: ADS_TTL });
+export const loadMetaRegistrationDays = cached("ads-overview:metaRegistrationDays:v2", readMetaRegistrationDays, { tags: ["ads"], ttl: ADS_TTL });
 
 export type PhonePlatform = "android" | "ios" | "unknown";
 

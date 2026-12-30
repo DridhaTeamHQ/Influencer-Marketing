@@ -1,4 +1,4 @@
-import { loadMetaInstallPhoneDays, type PhonePlatform } from "@/lib/ads/overview";
+import { loadMetaInstallPhoneDays, type PhoneCounts, type PhonePlatform } from "@/lib/ads/overview";
 import type { ComparisonDay } from "@/lib/app-users/comparison";
 import { ADS_RANGE_OPTIONS, parseStoreRange } from "@/lib/stores/range";
 
@@ -18,7 +18,13 @@ type Sums = {
   countedSpend: number;
   costPerInstall: number | null;
 };
-export type NetworkCost = Sums & { key: "google" | "meta"; label: string };
+export type NetworkCost = Sums & {
+  key: "google" | "meta";
+  label: string;
+  /** New app users on the network's own ad days, and its spend on those days; null when that isn't known. */
+  users: number | null;
+  userSpend: number;
+};
 export type PlatformCost = Sums & {
   key: PhonePlatform;
   label: string;
@@ -61,11 +67,17 @@ export async function getPlatformCosts(days: ComparisonDay[], today: string): Pr
   return (["android", "ios", "unknown"] as const).flatMap((key) => {
     const own = entries.filter((e) => e.phone === key && (e.spend || e.installs));
     if (!own.length) return [];
-    const adDays = new Set(own.filter((e) => e.spend).map((e) => e.date));
-    const joined = key === "unknown" ? [] : days.filter((d) => adDays.has(d.date) && d[key] !== null);
-    const users = joined.length ? joined.reduce((s, d) => s + (d[key] ?? 0), 0) : null;
-    const joinedDays = new Set(joined.map((d) => d.date));
-    const userSpend = own.filter((e) => joinedDays.has(e.date)).reduce((s, e) => s + e.spend, 0);
+    /** Everyone who joined on the days these ads ran, and the spend of those days. */
+    const usersOf = (ads: Entry[]) => {
+      const adDays = new Set(ads.filter((e) => e.spend).map((e) => e.date));
+      const joined = key === "unknown" ? [] : days.filter((d) => adDays.has(d.date) && d[key] !== null);
+      const joinedDays = new Set(joined.map((d) => d.date));
+      return {
+        users: joined.length ? joined.reduce((s, d) => s + (d[key] ?? 0), 0) : null,
+        userSpend: ads.filter((e) => joinedDays.has(e.date)).reduce((s, e) => s + e.spend, 0),
+      };
+    };
+    const { users, userSpend } = usersOf(own);
     return [
       {
         key,
@@ -76,14 +88,21 @@ export async function getPlatformCosts(days: ComparisonDay[], today: string): Pr
         networks: (["google", "meta"] as const)
           .map((network) => ({ network, parts: own.filter((e) => e.network === network) }))
           .filter(({ parts }) => parts.length)
-          .map(({ network, parts }) => ({ key: network, label: network === "google" ? "Google" : "Meta", ...sumsOf(parts) }))
+          .map(({ network, parts }) => ({ key: network, label: network === "google" ? "Google" : "Meta", ...sumsOf(parts), ...usersOf(parts) }))
           .sort((a, b) => b.spend - a.spend),
       },
     ];
   });
 }
 
-export type AdCell = { spend: number | null; installs: number | null; costPerInstall: number | null; costPerUser: number | null };
+export type AdCell = {
+  spend: number | null;
+  installs: number | null;
+  costPerInstall: number | null;
+  /** The registered users `costPerUser` divides by, in the networks' rows; null when not known. */
+  registered: number | null;
+  costPerUser: number | null;
+};
 export type AdGrid = {
   columns: { key: PhonePlatform | "total"; label: string }[];
   rows: { key: NetworkCost["key"] | "total"; label: string; cells: AdCell[] }[];
@@ -96,8 +115,10 @@ export type AdGrid = {
  * their name, and installs in its own total that are in none of its install campaigns. It's always
  * there, also at 0, so the columns add up to the total.
  *
- * An app user's account doesn't say which ad brought them. So with both networks advertising on a
- * phone platform, only their total has a cost per user; a network on its own there has the total's.
+ * Registered users are counted per row, because an account doesn't say which ad brought it. Meta has its
+ * own count of the sign-ups its ads brought. Google gets none from the app, so its row takes everyone who
+ * joined on its ad days on the phones it advertises on: more people than its ads brought, so the real
+ * cost is higher. The total row has everyone who joined on ad days, like everywhere else.
  */
 export function adGridOf(
   phones: PlatformCost[],
@@ -105,6 +126,7 @@ export function adGridOf(
   overall: { costPerInstall: number | null; costPerUser: number | null } & Record<NetworkCost["key"], number | null>,
   /** Ad platforms that couldn't be read: their numbers are unknown, not 0. */
   missing: NetworkCost["key"][],
+  metaRegistered: PhoneCounts | null,
 ): AdGrid {
   /** Installs in the networks' own totals that no campaign accounts for. Google's counts have decimals: ignore rounding. */
   const unplaced = (networks: NetworkCost["key"][]) =>
@@ -113,10 +135,11 @@ export function adGridOf(
       const left = (overall[key] ?? 0) - placed;
       return left > 0.05 ? sum + left : sum;
     }, 0);
-  const spenders = (list: PlatformCost[]) => new Set(list.flatMap((p) => p.networks.filter((n) => n.spend).map((n) => n.key)));
 
   const cell = (network: NetworkCost["key"] | "total", column: PhonePlatform | "total"): AdCell => {
-    if (network !== "total" && missing.includes(network)) return { spend: null, installs: null, costPerInstall: null, costPerUser: null };
+    if (network !== "total" && missing.includes(network)) {
+      return { spend: null, installs: null, costPerInstall: null, registered: null, costPerUser: null };
+    }
     const inColumn = phones.filter((p) => column === "total" || p.key === column);
     const parts = inColumn.flatMap((p) => p.networks.filter((n) => network === "total" || n.key === network));
     const known = parts.filter((n) => n.installs !== null);
@@ -127,15 +150,20 @@ export function adGridOf(
     const installs = known.reduce((s, n) => s + n.installs!, 0) + extra;
     const countedSpend = known.reduce((s, n) => s + n.countedSpend, 0);
     const whole = network === "total" && column === "total";
+    const spend = parts.reduce((s, n) => s + n.spend, 0);
+    const withUsers = parts.filter((n) => n.users !== null);
+    const [registered, userSpend] =
+      network === "meta"
+        ? [metaRegistered && (column === "total" ? metaRegistered.android + metaRegistered.ios + metaRegistered.unknown : metaRegistered[column]), spend]
+        : [withUsers.length ? withUsers.reduce((s, n) => s + n.users!, 0) : null, withUsers.reduce((s, n) => s + n.userSpend, 0)];
     const usersCost = column === "total" ? overall.costPerUser : (inColumn[0]?.costPerUser ?? null);
-    const networks = spenders(inColumn);
-    const alone = network === "total" || (networks.size === 1 && networks.has(network));
     return {
-      spend: parts.reduce((s, n) => s + n.spend, 0),
+      spend,
       // No ads is 0 installs; ads without any install count is not known.
       installs: parts.length && !known.length && !extra ? null : installs,
       costPerInstall: whole ? overall.costPerInstall : installs && countedSpend ? countedSpend / installs : null,
-      costPerUser: alone ? usersCost : null,
+      registered,
+      costPerUser: network === "total" ? usersCost : registered && userSpend ? userSpend / registered : null,
     };
   };
 
