@@ -91,7 +91,7 @@ async function WhatsappSettings() {
         <CardHeader>
           <CardTitle>Schedule</CardTitle>
           <CardDescription>
-            Each report has the Overview, Meta Ads and Google Ads numbers: the previous day, and overall up to that day. Meta and
+            Each report has the Ads overview numbers: the previous day, and overall up to that day. Meta and
             Google are fetched every day at 9:00 AM, and a report waits for that before it goes out.
           </CardDescription>
           <CardAction className="flex flex-wrap justify-end gap-2">

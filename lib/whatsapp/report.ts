@@ -1,6 +1,6 @@
 import { dailyAdsFetch } from "@/lib/ads/daily-fetch";
 import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
-import { getAdsOverview, type AdsOverviewData, type PlatformKey, type PlatformSummary } from "@/lib/ads/overview";
+import { getAdsOverview, type AdsOverviewData, type PlatformKey } from "@/lib/ads/overview";
 import { timeAgo } from "@/lib/format";
 import { parseStoreRange, shiftStoreDay } from "@/lib/stores/range";
 import { indiaToday } from "@/lib/stores/shared";
@@ -46,23 +46,10 @@ function overviewSection({ platforms, included, counted, days }: AdsOverviewData
   ].join("\n");
 }
 
-/** The "Spend and installs" cards of the Ads page's Meta Ads or Google Ads tab. */
-function platformSection(p: PlatformSummary) {
-  if (p.missing) return `*${p.label}*\n${p.missing}`;
-  return [
-    `*${p.label}*`,
-    line("Install spend", money(p.installs?.spend ?? null)),
-    line("Installs", p.installs ? count.format(p.installs.count) : "—"),
-    line("Cost per install", money(p.installs?.costPerInstall ?? null)),
-  ].join("\n");
-}
-
-const sections = (data: AdsOverviewData) => [overviewSection(data), ...data.platforms.map(platformSection)].join("\n\n");
-
 /**
- * The WhatsApp message: the spend and installs cards of the Ads page's Overview, Meta Ads and Google Ads tabs (install
- * campaigns) for yesterday (India time), the last full day, and then for everything up to and including
- * it. The page says the same when those dates are picked there. Impressions, clicks and CTR are left out on purpose.
+ * The WhatsApp message: the spend and installs cards of the Ads page's Overview tab (install campaigns)
+ * for yesterday (India time), the last full day, and then for everything up to and including it. The page
+ * says the same when those dates are picked there. Impressions, clicks and CTR are left out on purpose.
  * Throws when neither platform can be read.
  */
 export async function buildAdsReport() {
@@ -87,9 +74,9 @@ export async function buildAdsReport() {
   return [
     `*DailyMattr ads report*`,
     `*━━ ${day(yesterday)} ━━*`,
-    sections(daily),
+    overviewSection(daily),
     `*━━ OVERALL ━━*`,
-    sections(overall),
+    overviewSection(overall),
     `_${read.map((p) => `${p.label} updated ${timeAgo(p.at)}`).join(" · ")}_`,
     ...(early.length ? [`_${early.join(" and ")} was last read before the day ended, so its numbers may still go up._`] : []),
   ].join("\n\n");
