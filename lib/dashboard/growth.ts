@@ -7,6 +7,7 @@ import {
   type ComparisonTotals,
   type InstallsComparison,
 } from "@/lib/app-users/comparison";
+import { getPlatformCosts, type PlatformCost } from "@/lib/dashboard/platform-costs";
 import type { StoreRange } from "@/lib/stores/range";
 import { shiftStoreDay } from "@/lib/stores/range";
 
@@ -26,6 +27,8 @@ export type GrowthSummary = {
   /** Percent change; null means "new" (nothing before), undefined that there's nothing to compare with. */
   change: { downloads?: number | null; users?: number | null; costPerInstall?: number };
   missing: InstallsComparison["missing"];
+  /** Install ad costs on Android and iOS; empty without install ads, or when they can't be read. */
+  platforms: PlatformCost[];
 };
 
 /**
@@ -82,5 +85,9 @@ export async function getGrowthSummary(range: StoreRange, today: string): Promis
         totals.costPerInstall !== null && costBefore ? (percentChange(totals.costPerInstall, costBefore) ?? undefined) : undefined,
     },
     missing: all.missing,
+    platforms: await getPlatformCosts(days, today).catch((e: unknown) => {
+      console.warn("[dashboard] platform costs left out:", e);
+      return [];
+    }),
   };
 }

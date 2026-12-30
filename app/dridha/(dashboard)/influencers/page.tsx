@@ -9,6 +9,7 @@ import { InfluencerAvatar } from "@/components/influencers/influencer-avatar";
 import { InfluencerFormDialog } from "@/components/influencers/influencer-form-dialog";
 import { InfluencerToolbar } from "@/components/influencers/influencer-toolbar";
 import { ProfileButton } from "@/components/influencers/profile-button";
+import { NotesInfo } from "@/components/stores/accuracy-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -124,6 +125,16 @@ async function InfluencerList({ searchParams }: { searchParams: PageProps<"/drid
                   <TableHead>Share</TableHead>
                   <TableHead className="hidden lg:table-cell">Campaign</TableHead>
                   <TableHead className="hidden text-right sm:table-cell">Clicks (7d)</TableHead>
+                  <TableHead className="hidden text-right min-[1160px]:table-cell">
+                    Sign-ups{" "}
+                    <NotesInfo
+                      label="About sign-ups"
+                      notes={[
+                        "App accounts made with this influencer’s referral code, all time.",
+                        "— means nobody has used the code in the app. If they were given another code, edit the influencer and enter that one.",
+                      ]}
+                    />
+                  </TableHead>
                   <TableHead className="hidden sm:table-cell">Status</TableHead>
                   <TableHead className="w-10 pr-4">
                     <span className="sr-only">Actions</span>
@@ -172,6 +183,8 @@ function partnerMatches(partner: LinkedInPartner, params: ListParams) {
   const q = params.q.trim().toLowerCase();
   return (
     (params.platform === "all" || params.platform === "LINKEDIN") &&
+    // It has no dates: it runs until it's paused.
+    (params.campaign === "all" || params.campaign === "running") &&
     (params.status === "all" || (params.status === "active") === partner.isActive) &&
     (!q || partner.name.toLowerCase().includes(q) || partner.slug.toLowerCase().includes(q))
   );
@@ -205,6 +218,7 @@ function LinkedInPartnerRow({ partner, baseUrl }: { partner: LinkedInPartner; ba
       <TableCell className="hidden text-right font-medium tabular-nums sm:table-cell">
         {formatNumber(partner.last7)}
       </TableCell>
+      <TableCell className="hidden text-right text-muted-foreground min-[1160px]:table-cell">—</TableCell>
       <TableCell className="hidden sm:table-cell">
         {partner.isActive ? (
           <Badge
@@ -286,6 +300,9 @@ function InfluencerRow({ inf, baseUrl }: { inf: InfluencerListRow; baseUrl: stri
       </TableCell>
       <TableCell className="hidden text-right font-medium tabular-nums sm:table-cell">
         {formatNumber(inf.last7)}
+      </TableCell>
+      <TableCell className="hidden text-right font-medium tabular-nums min-[1160px]:table-cell">
+        {inf.signups ? formatNumber(inf.signups) : <span className="font-normal text-muted-foreground">—</span>}
       </TableCell>
       <TableCell className="hidden sm:table-cell">
         {inf.isActive ? (

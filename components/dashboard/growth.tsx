@@ -1,9 +1,12 @@
 import { cost, count, percent, spent } from "@/components/app-users/daily-table";
-import { SignupsChart } from "@/components/app-users/signups-chart";
 import { CostChart, DownloadsChart } from "@/components/dashboard/charts";
 import { Facts, NoData, PanelBody, PanelHeader, ResultValue } from "@/components/dashboard/parts";
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SignupRate } from "@/components/dashboard/signup-rate";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { GrowthSummary } from "@/lib/dashboard/growth";
+import type { PlatformCost } from "@/lib/dashboard/platform-costs";
+import { cn } from "@/lib/utils";
 
 type Props = { growth: Promise<GrowthSummary> };
 /** `href`: the page with everything about the area, on the same dates. */
@@ -116,6 +119,7 @@ export async function UsersPanel({ growth, href }: PanelProps) {
           "App users are new accounts with a verified phone number.",
           "The share of downloads only looks at days every source has published, so it can cover fewer days than the total.",
           "The shares of Android and iOS leave out accounts whose platform is unknown.",
+          "Google Play counts its days in US time, so on a single day there can be more sign-ups than downloads.",
         ]}
         href={href}
         page="App Users"
@@ -125,9 +129,17 @@ export async function UsersPanel({ growth, href }: PanelProps) {
       ) : (
         <PanelBody
           chart={
-            <SignupsChart
-              className="h-64"
-              data={days.map(({ date, android, ios, unknown }) => ({ date, android, ios, unknown }))}
+            <SignupRate
+              days={days.map(({ date, downloads, play, apple, users, android, ios, unknown }) => ({
+                date,
+                downloads,
+                play,
+                apple,
+                users,
+                android,
+                ios,
+                unknown,
+              }))}
               showUnknown={Boolean(t.unknown)}
             />
           }
@@ -162,7 +174,7 @@ export async function CostResult({ growth }: Props) {
 }
 
 export async function AdsPanel({ growth, href }: PanelProps) {
-  const { days, totals: t, missing } = await growth;
+  const { days, totals: t, missing, platforms: phones } = await growth;
   const installSpend = add(t.googleSpend, t.metaSpend);
   const platforms = [
     { key: "google", label: "Google", spend: t.googleSpend, installs: t.google },
@@ -172,6 +184,8 @@ export async function AdsPanel({ growth, href }: PanelProps) {
   const first = days.findIndex((d) => d.costPerInstall !== null);
   const shown = first === -1 ? [] : days.slice(first);
   // A platform that couldn't be read is worth its row: it says why.
+  // Ads whose installs the platform can't see, e.g. Meta's for Android: they make the others look expensive.
+  const unseen = phones.flatMap((p) => p.networks.filter((n) => n.spend && n.installs === 0).map((n) => ({ ...n, phone: p.label })));
   const nothing = !installSpend && !t.ads && !t.clicksSpend && !missing.length;
 
   return (
@@ -183,6 +197,9 @@ export async function AdsPanel({ growth, href }: PanelProps) {
           "Installs are what Google and Meta each count for their own install ads. They are already part of the store downloads, so don’t add them up.",
           "A platform only counts the installs it can track. Spend on ads whose installs it can’t see still counts, which makes its cost per install look higher.",
           "Clicks ads buy visits to our links, not installs, so they are never mixed into the install numbers.",
+          ...unseen.map((n) => `${n.label} recorded 0 installs for its ${n.phone} ads, which cost ${spent(n.spend)}. That spend still counts in the costs of ${n.phone} and ${n.label}.`),
+          ...(t.paidUsers === null ? [] : [`The overall cost per new user covers ${count(t.paidUsers)} app users who joined on days with install ads.`]),
+          "Android and iOS: new users are everyone who joined on days with install ads for that platform, also people who came without an ad. The real ad cost per user is higher.",
         ]}
         href={href}
         page="Ads"
@@ -199,54 +216,92 @@ export async function AdsPanel({ growth, href }: PanelProps) {
             )
           }
         >
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="h-8 pl-0">Install ads</TableHead>
-                <TableHead className="h-8 text-right">Spent</TableHead>
-                <TableHead className="h-8 text-right">Installs</TableHead>
-                <TableHead className="h-8 pr-0 text-right">Per install</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {platforms.map((p) => (
-                <TableRow key={p.key} className="hover:bg-transparent">
-                  <TableCell className="pl-0">{p.label}</TableCell>
-                  {p.missing ? (
-                    <TableCell colSpan={3} className="pr-0 text-right whitespace-normal text-muted-foreground">
-                      {p.missing}
-                    </TableCell>
-                  ) : (
-                    <>
-                      <TableCell className="text-right tabular-nums">{spent(p.spend)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{count(p.installs)}</TableCell>
-                      <TableCell className="pr-0 text-right tabular-nums">{cost(p.spend !== null && p.installs ? p.spend / p.installs : null)}</TableCell>
-                    </>
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-            <TableFooter className="bg-transparent">
-              <TableRow className="hover:bg-transparent">
-                <TableCell className="pl-0">Total</TableCell>
-                <TableCell className="text-right tabular-nums">{spent(installSpend)}</TableCell>
-                <TableCell className="text-right tabular-nums">{count(t.ads)}</TableCell>
-                <TableCell className="pr-0 text-right tabular-nums">{cost(t.costPerInstall)}</TableCell>
-              </TableRow>
-            </TableFooter>
-          </Table>
+          <AdCosts phones={phones} networks={platforms.filter((p) => !p.missing)} />
+          {platforms.map((p) => p.missing && <p key={p.key} className="text-muted-foreground">{p.label}: {p.missing}</p>)}
           <Facts
             items={[
               {
-                label: "Cost per new app user",
+                label: "Cost per new user, overall",
                 value: cost(t.costPerUser),
-                detail: t.paidUsers === null ? undefined : `${count(t.paidUsers)} app users on ad days`,
               },
-              { label: "Clicks ads spend", value: spent(t.clicksSpend), detail: "Separate from install ads" },
+              { label: "Spent on clicks ads", value: spent(t.clicksSpend) },
             ]}
           />
         </PanelBody>
       )}
     </>
+  );
+}
+
+type CostColumn = { key: string; label: string; spend: number | null; installs: number | null; users?: number | null; costPerUser?: number | null; costPerInstall: number | null };
+
+/** Two things side by side, a line per number. */
+function CostComparison({ columns, withUsers }: { columns: CostColumn[]; withUsers?: boolean }) {
+  const rows: { label: string; value: (c: CostColumn) => string; strong?: boolean }[] = [
+    { label: "Spent", value: (c) => spent(c.spend) },
+    { label: "Installs", value: (c) => count(c.installs) },
+    { label: "Cost per install", value: (c) => cost(c.costPerInstall), strong: true },
+    ...(withUsers
+      ? [
+          { label: "New users", value: (c: CostColumn) => count(c.users ?? null) },
+          { label: "Cost per new user", value: (c: CostColumn) => cost(c.costPerUser ?? null), strong: true },
+        ]
+      : []),
+  ];
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className="h-9 pl-0">
+            <span className="sr-only">Number</span>
+          </TableHead>
+          {columns.map((c) => (
+            <TableHead key={c.key} className="h-9 text-right last:pr-0">
+              {c.label}
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => (
+          <TableRow key={row.label} className="hover:bg-transparent">
+            <TableCell className={cn("py-2.5 pl-0", !row.strong && "text-muted-foreground")}>{row.label}</TableCell>
+            {columns.map((c) => (
+              <TableCell key={c.key} className={cn("py-2.5 text-right tabular-nums last:pr-0", row.strong && "font-semibold")}>
+                {row.value(c)}
+              </TableCell>
+            ))}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** Android against iOS, or Google against Meta: one at a time. The totals are in the panel's title and the strip. */
+function AdCosts({
+  phones,
+  networks,
+}: {
+  phones: PlatformCost[];
+  networks: { key: string; label: string; spend: number | null; installs: number | null }[];
+}) {
+  const byNetwork = (
+    <CostComparison
+      columns={networks.map((n) => ({ ...n, costPerInstall: n.spend !== null && n.installs ? n.spend / n.installs : null }))}
+    />
+  );
+  if (!phones.length) return networks.length ? byNetwork : null;
+  return (
+    <Tabs defaultValue="phones">
+      <TabsList aria-label="Compare" className="w-full">
+        <TabsTrigger value="phones">Android vs iOS</TabsTrigger>
+        <TabsTrigger value="networks">Google vs Meta</TabsTrigger>
+      </TabsList>
+      <TabsContent value="phones">
+        <CostComparison columns={phones} withUsers />
+      </TabsContent>
+      <TabsContent value="networks">{byNetwork}</TabsContent>
+    </Tabs>
   );
 }

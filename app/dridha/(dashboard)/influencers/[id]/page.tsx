@@ -178,6 +178,7 @@ async function InfluencerDetail({
   ]);
 
   if (!influencer) notFound();
+  const appSignups = await prisma.appUser.count({ where: { referralCode: influencer.referralCode } });
   const link = influencer.link;
   const period = formatPeriod(influencer.periodStart, influencer.periodEnd);
   const periodState = periodStatus(
@@ -409,6 +410,11 @@ async function InfluencerDetail({
             </div>
             <p className="text-xs text-muted-foreground">
               {formatNumber(totalSignups)} signups all time
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {appSignups
+                ? `${formatNumber(appSignups)} app accounts were made with this code`
+                : "Nobody has used this code in the app yet"}
             </p>
           </CardContent>
         </Card>

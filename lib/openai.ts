@@ -2,11 +2,11 @@ import { missingEnv } from "@/lib/stores/shared";
 
 /**
  * One call to ChatGPT through the OpenAI Responses API, answering in JSON that matches `schema`.
- * Needs `OPENAI_API_KEY`; `OPENAI_MODEL` picks the model (default gpt-5).
+ * Needs `OPENAI_API_KEY`; `OPENAI_MODEL` picks the model (default gpt-6-luna, the cheapest).
  */
 
 export const openaiMissingEnv = () => missingEnv(["OPENAI_API_KEY"]);
-export const openaiModel = () => process.env.OPENAI_MODEL?.trim() || "gpt-5";
+export const openaiModel = () => process.env.OPENAI_MODEL?.trim() || "gpt-6-luna";
 
 type ResponseBody = {
   error?: { message?: string } | null;

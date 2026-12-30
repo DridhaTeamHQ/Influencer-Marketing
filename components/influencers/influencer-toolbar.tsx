@@ -9,9 +9,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PLATFORM_LABELS } from "@/lib/format";
 import {
+  LIST_CAMPAIGNS,
   LIST_PLATFORMS,
   LIST_SORTS,
   listQuery,
+  type ListCampaign,
   type ListParams,
   type ListPlatform,
   type ListSort,
@@ -19,6 +21,7 @@ import {
 } from "@/lib/list-params";
 
 const sortItems = Object.entries(LIST_SORTS).map(([value, label]) => ({ value, label }));
+const campaignItems = Object.entries(LIST_CAMPAIGNS).map(([value, label]) => ({ value, label }));
 const platformItems = [
   { value: "all", label: "All platforms" },
   ...LIST_PLATFORMS.map((p) => ({ value: p, label: PLATFORM_LABELS[p] })),
@@ -52,7 +55,7 @@ export function InfluencerToolbar({
   }, [query]);
 
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
       <Tabs value={params.status} onValueChange={(v) => go({ status: v as ListStatus })}>
         <TabsList>
           <TabsTrigger value="all">
@@ -79,6 +82,19 @@ export function InfluencerToolbar({
           {platformItems.map((p) => (
             <SelectItem key={p.value} value={p.value}>
               {p.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <Select items={campaignItems} value={params.campaign} onValueChange={(v) => go({ campaign: v as ListCampaign })}>
+        <SelectTrigger className="w-full sm:w-36" aria-label="Filter by campaign dates">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {campaignItems.map((c) => (
+            <SelectItem key={c.value} value={c.value}>
+              {c.label}
             </SelectItem>
           ))}
         </SelectContent>

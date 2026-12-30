@@ -231,6 +231,55 @@ async function readMetaInstallDays(range: StoreRange): Promise<[string, number][
     .map((date) => [date, byDay.get(date) ?? 0]);
 }
 
+export type PhonePlatform = "android" | "ios" | "unknown";
+
+/** Meta only says which phones an install campaign is for in its name, e.g. "App installs || Dec || IOS". */
+export function phonePlatformOf(campaignName: string): PhonePlatform {
+  const [ios, android] = [/\b(ios|iphone)\b/i.test(campaignName), /\bandroid\b/i.test(campaignName)];
+  return ios === android ? "unknown" : ios ? "ios" : "android";
+}
+
+export type PhoneDay = { date: string; phones: { phone: PhonePlatform; spend: number; installs: number | null }[] };
+
+/**
+ * Meta's install campaigns per day, split into Android and iOS campaigns. Installs are null on days
+ * the per-campaign install report doesn't cover.
+ */
+async function readMetaInstallPhoneDays(range: StoreRange): Promise<PhoneDay[]> {
+  if (metaAdsMissingEnv().length) return [];
+  const accountId = metaAdsAccountId();
+  const { coverage } = await readMetaAdsSyncState(accountId);
+  if (!coverage.campaigns) return [];
+  const [spendRows, installRows] = await Promise.all([
+    readMetaAdsDays(accountId, "campaigns", range),
+    coverage.campaignInstalls ? readMetaAdsDays(accountId, "campaignInstalls", range) : [],
+  ]);
+  const objectives = await metaObjectives(accountId, [
+    ...new Set([...spendRows, ...installRows].map((r) => r.campaign_id).filter((id): id is string => Boolean(id))),
+  ]);
+  const counts = (id: string | undefined) => !id || !objectives[id] || INSTALL_OBJECTIVES.has(objectives[id]);
+  const covered = (date: string) =>
+    Boolean(coverage.campaignInstalls && date >= coverage.campaignInstalls.from && date <= coverage.campaignInstalls.to);
+
+  const byDay = new Map<string, Map<PhonePlatform, { spend: number; installs: number | null }>>();
+  const add = (row: MetaAdsRow, spend: number, installs: number) => {
+    if (!row.date_start || !counts(row.campaign_id)) return;
+    const phone = phonePlatformOf(row.campaign_name ?? "");
+    const day = byDay.get(row.date_start) ?? new Map();
+    byDay.set(row.date_start, day);
+    const entry = day.get(phone) ?? { spend: 0, installs: covered(row.date_start) ? 0 : null };
+    entry.spend += spend;
+    if (entry.installs !== null) entry.installs += installs;
+    day.set(phone, entry);
+  };
+  for (const row of spendRows) add(row, Number(row.spend) || 0, 0);
+  for (const row of installRows) add(row, 0, metaInstalls(row));
+  return [...byDay].map(([date, phones]) => ({ date, phones: [...phones].map(([phone, n]) => ({ phone, ...n })) }));
+}
+
+// Cached in Redis; see lib/cache.ts.
+export const loadMetaInstallPhoneDays = cached("ads-overview:metaInstallPhoneDays", readMetaInstallPhoneDays, { tags: ["ads"], ttl: ADS_TTL });
+
 /**
  * Meta's own install count per campaign over the range. From the saved daily report once the sync
  * has saved it; until then read live from Meta (one call, cached below). Null when neither works.

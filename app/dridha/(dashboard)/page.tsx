@@ -10,6 +10,7 @@ import {
   UsersPanel,
   UsersResult,
 } from "@/components/dashboard/growth";
+import { DashboardInsights, InsightsLoading } from "@/components/dashboard/insights";
 import { ClicksResult, LinksPanel } from "@/components/dashboard/links";
 import { PanelLoading, ResultLoading } from "@/components/dashboard/parts";
 import { ResultPanel, ResultTab, ResultTabList, ResultTabs } from "@/components/dashboard/result-tabs";
@@ -33,6 +34,9 @@ import { indiaToday } from "@/lib/stores/shared";
 const DESCRIPTION = "Pick a result to see what’s behind it.";
 /** The dates need more room than most headers' buttons, so they only go beside the title on a wide screen. */
 const HEADER_CLASS = "sm:flex-col sm:items-start lg:flex-row lg:items-end";
+
+/** Room for the AI to write the insights, also after the response. */
+export const maxDuration = 180;
 
 export default function DashboardPage(props: PageProps<"/dridha">) {
   return (
@@ -144,6 +148,12 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
       >
         <StoreRangeFilter range={dates} basePath={routes.dashboard} keys={["all"]} />
       </PageHeader>
+
+      {showGrowth && (
+        <Suspense fallback={<InsightsLoading />}>
+          <DashboardInsights today={today} />
+        </Suspense>
+      )}
 
       <ResultTabs defaultValue={showGrowth ? "downloads" : "links"}>
         <ResultTabList>
