@@ -1,0 +1,94 @@
+import { count } from "@/components/app-users/daily-table";
+import { NoData, PanelHeader, PanelLoading } from "@/components/dashboard/parts";
+import { Section, SideTabs } from "@/components/dashboard/side-tabs";
+import type { AdFunnel } from "@/lib/dashboard/ad-funnel";
+
+const LABEL = "Ad funnel";
+
+const STEPS = [
+  { key: "impressions", label: "Impressions" },
+  { key: "installs", label: "Installs" },
+  { key: "registered", label: "Registered users" },
+  { key: "day7", label: "Day 7 retention" },
+  { key: "day30", label: "Day 30 retention" },
+] as const;
+
+/** How much narrower the funnel gets with each step, in % of its width. The shape is fixed: drawn to scale, all but the first step would be a hairline. */
+const NARROWING = 11;
+
+/** Small shares keep enough decimals to not read as 0. */
+const share = (part: number, whole: number) => {
+  const p = (part / whole) * 100;
+  return `${p.toFixed(p >= 10 || p === 0 ? 0 : p >= 1 ? 1 : 2)}%`;
+};
+
+export function AdFunnelLoading() {
+  return (
+    <Section label={LABEL}>
+      <PanelLoading />
+    </Section>
+  );
+}
+
+/** From seeing an ad to using the app, for Meta or Google: the buttons beside it pick which. Steps nobody counts are left out. */
+export async function AdFunnelSection({ funnels, href }: { funnels: Promise<AdFunnel[]>; href: string }) {
+  const list = await funnels;
+  return (
+    <Section label={LABEL}>
+      <PanelHeader
+        title="From ad to registered user"
+        description="How many people are left after each step"
+        notes={[
+          "Only install ads. Impressions are the times the ads were shown, so one person can count more than once.",
+          "Installs and registered users are what the ad platform itself credits to its ads, so registered users here are fewer than all new app users.",
+          "The percentage is the part of the step before it.",
+          "Only steps with a real count are shown. Google Ads gets no sign-ups from the app, and nothing records yet who still uses the app 7 or 30 days after an ad.",
+          "The funnel’s shape is fixed, not to scale.",
+        ]}
+        href={href}
+        page="Ads"
+      />
+      <SideTabs
+        label="Ad platform"
+        items={list.map((f) => ({ key: f.key, label: f.label, content: f.missing ? <NoData>{f.missing}</NoData> : <Funnel funnel={f} /> }))}
+      />
+    </Section>
+  );
+}
+
+function Funnel({ funnel }: { funnel: AdFunnel }) {
+  const steps = STEPS.flatMap(({ key, label }) => {
+    const value = funnel[key];
+    return value === null ? [] : [{ key, label, value }];
+  });
+  if (!funnel.impressions && !funnel.installs) return <NoData>No install ads in these dates</NoData>;
+  return (
+    <ol className="space-y-1">
+      {steps.map((step, i) => {
+        const before = steps[i - 1];
+        // Each step starts as wide as the one above ends.
+        const [top, bottom] = [(i * NARROWING) / 2, ((i + 1) * NARROWING) / 2];
+        return (
+          <li key={step.key} className="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-4 sm:grid-cols-[minmax(0,1fr)_11rem] sm:gap-6">
+            <div
+              aria-hidden
+              className="flex h-14 items-center justify-center bg-[#2f62e6] text-center font-medium text-white"
+              style={{ clipPath: `polygon(${top}% 0, ${100 - top}% 0, ${100 - bottom}% 100%, ${bottom}% 100%)` }}
+            >
+              <span className="hidden sm:inline">{step.label}</span>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground sm:sr-only">{step.label}</p>
+              <p className="text-lg leading-tight font-semibold tabular-nums">{count(step.value)}</p>
+              {before?.value ? (
+                <p className="text-xs text-muted-foreground">
+                  {share(step.value, before.value)} of {before.label.toLowerCase()}
+                </p>
+              ) : null}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

@@ -59,8 +59,8 @@ export type InstallsComparison = {
   totals: ComparisonTotals;
   /** Only the days every source has numbers for; null when there are none. */
   same: { from: string; to: string; days: number; totals: ComparisonTotals } | null;
-  /** Last day each store has published, whatever the dates shown. */
-  through: { play: string | null; apple: string | null };
+  /** Last day each store has published, and of the newest saved sign-up, whatever the dates shown. */
+  through: { play: string | null; apple: string | null; users: string | null };
   /** Ad platforms left out, and why. */
   missing: { key: PlatformKey; label: string; reason: string }[];
   /** All saved app users, any date. */
@@ -187,7 +187,7 @@ export async function getInstallsComparison({
     days,
     totals: totalsOf(days),
     same: sameDaysOf(days, ads.included.length > 0),
-    through: { play: play.to, apple: apple.to },
+    through: { play: play.to, apple: apple.to, users: lastSignup || null },
     missing: ads.platforms.flatMap((p) => (p.missing ? [{ key: p.key, label: p.label, reason: p.missing }] : [])),
     saved: signups.saved,
   };

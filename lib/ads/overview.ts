@@ -231,6 +231,33 @@ async function readMetaInstallDays(range: StoreRange): Promise<[string, number][
     .map((date) => [date, byDay.get(date) ?? 0]);
 }
 
+/**
+ * Sign-ups Meta credits to its install campaigns per day ("Registrations completed" in Ads Manager),
+ * for each day the per-campaign report covers.
+ */
+async function readMetaRegistrationDays(range: StoreRange): Promise<[string, number][]> {
+  if (metaAdsMissingEnv().length) return [];
+  const accountId = metaAdsAccountId();
+  const coverage = (await readMetaAdsSyncState(accountId)).coverage.campaignInstalls;
+  if (!coverage) return [];
+  const rows = await readMetaAdsDays(accountId, "campaignInstalls", range);
+  const objectives = await metaObjectives(accountId, [...new Set(rows.map((r) => r.campaign_id).filter((id): id is string => Boolean(id)))]);
+  const byDay = new Map<string, number>();
+  for (const row of rows) {
+    const objective = objectives[row.campaign_id ?? ""];
+    if (!row.date_start || (objective && !INSTALL_OBJECTIVES.has(objective))) continue;
+    const find = (type: string) => row.actions?.find((a) => a.action_type === type)?.value;
+    const n = Number(find("omni_complete_registration") ?? find("complete_registration") ?? 0) || 0;
+    byDay.set(row.date_start, (byDay.get(row.date_start) ?? 0) + n);
+  }
+  return rangeDays(range)
+    .filter((date) => date >= coverage.from && date <= coverage.to)
+    .map((date) => [date, byDay.get(date) ?? 0]);
+}
+
+// Cached in Redis; see lib/cache.ts.
+export const loadMetaRegistrationDays = cached("ads-overview:metaRegistrationDays", readMetaRegistrationDays, { tags: ["ads"], ttl: ADS_TTL });
+
 export type PhonePlatform = "android" | "ios" | "unknown";
 
 /** Meta only says which phones an install campaign is for in its name, e.g. "App installs || Dec || IOS". */

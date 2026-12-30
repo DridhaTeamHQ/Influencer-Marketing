@@ -48,7 +48,14 @@ export function DailyTable({
   days,
   totals,
   same,
-}: Pick<InstallsComparison, "days" | "totals" | "same">) {
+  showReferred = true,
+  through,
+}: Pick<InstallsComparison, "days" | "totals" | "same"> & {
+  /** Also the accounts made with a referral code, beside those without. */
+  showReferred?: boolean;
+  /** Says why a number is missing instead of "—": the last day each source has. */
+  through?: InstallsComparison["through"];
+}) {
   const showUnknown = Boolean(totals.unknown);
   // The page's heading has the year; the rows only need it when there are two.
   const withYear = days[0]?.date.slice(0, 4) !== days.at(-1)?.date.slice(0, 4);
@@ -61,7 +68,7 @@ export function DailyTable({
             <TableHead colSpan={3} className={GROUP}>Store downloads</TableHead>
             <TableHead colSpan={3} className={`${EDGE} ${GROUP}`}>Ad installs</TableHead>
             <TableHead colSpan={showUnknown ? 5 : 4} className={`${EDGE} ${GROUP}`}>App users</TableHead>
-            <TableHead colSpan={2} className={`${EDGE} ${GROUP}`}>Referral code</TableHead>
+            <TableHead colSpan={showReferred ? 2 : 1} className={`${EDGE} ${GROUP}`}>Referral code</TableHead>
             <TableHead colSpan={3} className={`${EDGE} ${GROUP}`}>Ad cost</TableHead>
           </TableRow>
           <TableRow className="hover:bg-transparent [&>th:not(:first-child)]:text-right">
@@ -77,8 +84,8 @@ export function DailyTable({
             {showUnknown && <TableHead>Unknown</TableHead>}
             <TableHead>Total</TableHead>
             <TableHead title="App users as a share of store downloads">% of downloads</TableHead>
-            <TableHead className={EDGE}>With</TableHead>
-            <TableHead>Without</TableHead>
+            {showReferred && <TableHead className={EDGE}>With</TableHead>}
+            <TableHead className={showReferred ? "" : EDGE}>Without</TableHead>
             <TableHead className={EDGE}>Spend</TableHead>
             <TableHead title="Spend ÷ installs counted by Meta and Google">Per install</TableHead>
             <TableHead title="Spend ÷ all new app users of days with spend">Per app user</TableHead>
@@ -88,7 +95,13 @@ export function DailyTable({
           <TableRow className="bg-muted font-medium hover:bg-muted">
             <TableCell className="bg-inherit">Total</TableCell>
             {/* No percentage when the sources cover different days: it would compare unlike with unlike. */}
-            <NumberCells d={totals} showUnknown={showUnknown} rate={same?.days === days.length} />
+            <NumberCells
+              d={totals}
+              showUnknown={showUnknown}
+              showReferred={showReferred}
+              rate={same?.days === days.length}
+              gaps={through && { through, date: days[0]?.date ?? "", same: same?.totals ?? null }}
+            />
           </TableRow>
           {[...days].reverse().map((d) => (
             <TableRow key={d.date} className="bg-card hover:bg-muted">
@@ -96,7 +109,12 @@ export function DailyTable({
                 <span className="font-medium">{shortDate(d.date, withYear)}</span>
                 <span className="ml-2 hidden text-xs text-muted-foreground sm:inline">{weekday(d.date)}</span>
               </TableCell>
-              <NumberCells d={d} showUnknown={showUnknown} />
+              <NumberCells
+                d={d}
+                showUnknown={showUnknown}
+                showReferred={showReferred}
+                gaps={through && { through, date: d.date, same: null }}
+              />
             </TableRow>
           ))}
         </TableBody>
@@ -105,9 +123,62 @@ export function DailyTable({
   );
 }
 
-function NumberCells({ d, showUnknown, rate = true }: { d: ComparisonTotals; showUnknown: boolean; rate?: boolean }) {
-  const cell = (value: number | null, className = "", format = count) => (
-    <TableCell className={`text-right tabular-nums ${value ? "" : "text-muted-foreground"} ${className}`}>{format(value)}</TableCell>
+/** What `explained` needs: the row's (first) day, and the numbers its share of downloads compares. */
+type Gaps = { through: InstallsComparison["through"]; date: string; same: Pick<ComparisonTotals, "users" | "downloads"> | null };
+
+const PENDING = "Pending";
+
+/**
+ * The row with a reason for every number it doesn't have. A source without a number for a day either
+ * hasn't published it yet, or it's a day before its first download or sign-up, and those had 0.
+ */
+function explained(d: ComparisonTotals, { through, date, same }: Gaps) {
+  const count0 = (value: number | null, last: string | null) => value ?? (last === null || date > last ? PENDING : 0);
+  const [play, apple, users] = [count0(d.play, through.play), count0(d.apple, through.apple), count0(d.users, through.users)];
+  // Days from before the first sign-up are never in `same`, but nothing is missing there: compare the row itself.
+  const compared = same ?? ([play, apple, users].includes(PENDING) ? null : d);
+  const costOf = (value: number | null, divideBy: number | null, none: string) =>
+    value ?? (d.spend === null ? PENDING : !d.spend ? "No ads" : divideBy === null ? PENDING : none);
+  return {
+    play,
+    apple,
+    downloads: d.downloads ?? (play === PENDING || apple === PENDING ? PENDING : 0),
+    meta: d.meta ?? PENDING,
+    google: d.google ?? PENDING,
+    ads: d.ads ?? PENDING,
+    android: count0(d.android, through.users),
+    ios: count0(d.ios, through.users),
+    unknown: count0(d.unknown, through.users),
+    users,
+    referred: count0(d.referred, through.users),
+    without: d.users === null ? users : d.users - (d.referred ?? 0),
+    rate: compared?.downloads == null ? PENDING : compared.downloads ? percent(compared.users ?? 0, compared.downloads) : "No downloads",
+    spend: d.spend ?? PENDING,
+    costPerInstall: costOf(d.costPerInstall, d.ads, "No installs"),
+    costPerUser: costOf(d.costPerUser, d.users, "No users"),
+  };
+}
+
+function NumberCells({
+  d: row,
+  showUnknown,
+  showReferred,
+  rate = true,
+  gaps,
+}: {
+  d: ComparisonTotals;
+  showUnknown: boolean;
+  showReferred: boolean;
+  rate?: boolean;
+  gaps?: Gaps;
+}) {
+  const d = gaps
+    ? explained(row, gaps)
+    : { ...row, without: row.users === null ? null : row.users - (row.referred ?? 0), rate: rate ? percent(row.users, row.downloads) : "—" };
+  const cell = (value: number | string | null, className = "", format = count) => (
+    <TableCell className={`text-right tabular-nums ${value && typeof value === "number" ? "" : "text-muted-foreground"} ${className}`}>
+      {typeof value === "string" ? <span className="text-xs font-normal">{value}</span> : format(value)}
+    </TableCell>
   );
   return (
     <>
@@ -121,9 +192,14 @@ function NumberCells({ d, showUnknown, rate = true }: { d: ComparisonTotals; sho
       {cell(d.ios)}
       {showUnknown && cell(d.unknown)}
       {cell(d.users, "font-semibold")}
-      <TableCell className="text-right text-muted-foreground tabular-nums">{rate ? percent(d.users, d.downloads) : "—"}</TableCell>
-      {cell(d.referred, EDGE)}
-      {cell(d.users === null ? null : d.users - (d.referred ?? 0))}
+      <TableCell
+        className="text-right text-muted-foreground tabular-nums"
+        title={gaps && !rate ? "Over the days that every source has numbers for" : undefined}
+      >
+        <span className={d.rate.endsWith("%") || d.rate === "—" ? "" : "text-xs"}>{d.rate}</span>
+      </TableCell>
+      {showReferred && cell(d.referred, EDGE)}
+      {cell(d.without, showReferred ? "" : EDGE)}
       {cell(d.spend, EDGE, spent)}
       {cell(d.costPerInstall, "font-semibold", cost)}
       {cell(d.costPerUser, "font-semibold", cost)}

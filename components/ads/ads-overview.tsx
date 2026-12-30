@@ -11,22 +11,19 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
-import { CampaignFilter } from "@/components/ads/campaign-filter";
-import { CampaignRow } from "@/components/ads/campaign-row";
-import { AdRow, GroupRow } from "@/components/ads/group-row";
-import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
+import { CampaignsCard, campaignsOf } from "@/components/ads/campaigns-card";
+import { channelLabel, inr, installs, money, Num, pct, ratio, shortDate } from "@/components/ads/format";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
 import { FetchNowButton } from "@/components/social/fetch-now-button";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
-import { CHANNEL_LABELS } from "@/lib/ads/google-ads";
 import { loadAdsByAdSet } from "@/lib/ads/best-ads";
 import { loadCampaignStates } from "@/lib/ads/campaign-status";
 import { getAppInstallsByDay } from "@/lib/app-users/stats";
@@ -38,21 +35,8 @@ import { ADS_RANGE_KEYS, ADS_RANGE_LABELS, type StoreRange } from "@/lib/stores/
 const TITLE = "Ads overview";
 const DESCRIPTION = "All our ads in one place: what Meta and Google spent, what the ads did, and the installs they brought.";
 
-const shortDate = (day: string) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const titleCase = (value: string) => value.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-const channelLabel = (channel: string) => CHANNEL_LABELS[channel] ?? titleCase(channel || "—");
-
-/** a ÷ b, or null when either is missing or b is 0. */
-const ratio = (a: number | null | undefined, b: number | null | undefined) => (a == null || !b ? null : a / b);
-const pct = (r: number | null) => (r === null ? "—" : `${(r * 100).toFixed(2)}%`);
 /** A share of spend, rounded: cards stay short (the tables keep two decimals). */
 const share = (r: number | null) => (r === null ? "—" : `${Math.round(r * 100)}%`);
-const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
-const money = (n: number | null) => (n === null ? "—" : inr.format(n));
-/** Google can split one install between ads, so its counts can have decimals. */
-const count = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
-const installs = (n: number | null) => (n === null ? "—" : count.format(n));
 
 export function AdsOverviewSkeleton() {
   return (
@@ -89,17 +73,13 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
     loadCampaignStates(),
     loadAdsByAdSet(range),
   ]);
-  /** The ads inside a group: only Meta's ad sets have them, Google mixes videos and texts itself. */
-  const adsOf = (platform: PlatformKey, groupId: string) => (platform === "meta" ? (metaAds.get(groupId) ?? []) : []);
   const { included } = o;
   const notes = platformNotes(o.platforms, range);
 
   // Campaigns split by kind: install campaigns (Meta App-install, Google App) count installs; clicks
   // campaigns (Meta Traffic, Google Performance Max / Search) buy clicks to our tracked links.
-  // The two are kept apart: nothing on this page adds one kind to the other. A campaign with nothing
-  // in these dates (Google lists paused ones with zeros) isn't shown.
-  const ran = (c: OverviewCampaign) => Boolean(c.spend || c.impressions || c.clicks || c.installs);
-  const campaigns = o.campaigns.filter((c) => c.kind === view && ran(c));
+  // The two are kept apart: nothing on this page adds one kind to the other.
+  const campaigns = campaignsOf(o, view);
   const kindNotes = strayInstallNotes(o.campaigns, view);
 
   // Each day's spend on this kind of campaign, per platform.
@@ -180,109 +160,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex flex-wrap items-baseline gap-x-2">
-            {view === "installs" ? "Install campaigns" : "Clicks campaigns"}
-            <span className="text-sm font-normal text-muted-foreground">{stateSummary(campaigns.map((c) => c.state))}</span>
-          </CardTitle>
-          <CardDescription>
-            {view === "installs"
-              ? "Every install campaign that ran in these dates, most spent first. Installs are each platform’s own count; CPI is spend ÷ installs."
-              : "Every clicks campaign that ran in these dates, most spent first. CPC is spend ÷ clicks."}
-            {campaigns.some((c) => c.groups.length) ? " Click a campaign to see the groups inside it, and a Meta ad set to see its ads." : ""}
-            {included.some((p) => p.campaignsPartial) ? " Meta’s campaign numbers don’t cover every day yet." : ""}
-          </CardDescription>
-          <CardAction className="space-y-0.5 text-right text-sm">
-            {included.map((p) => (
-              <p key={p.key} className="tabular-nums">
-                <span className="text-muted-foreground">{p.label}:</span> {dataUpTo(p)}
-              </p>
-            ))}
-          </CardAction>
-        </CardHeader>
-        <CardContent className="px-0">
-          {campaigns.length ? (
-            <CampaignFilter states={campaigns.map((c) => c.state?.active)}>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-6">Campaign</TableHead>
-                  <TableHead>Platform</TableHead>
-                  <TableHead className="text-right">Spent</TableHead>
-                  <TableHead className="text-right">Impressions</TableHead>
-                  <TableHead className="text-right">Clicks</TableHead>
-                  <TableHead className="text-right">CTR</TableHead>
-                  {view === "installs" ? (
-                    <>
-                      <TableHead className="text-right">Installs</TableHead>
-                      <TableHead className="pr-6 text-right">CPI</TableHead>
-                    </>
-                  ) : (
-                    <TableHead className="pr-6 text-right">CPC</TableHead>
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {campaigns.map((c) => (
-                  <CampaignRow
-                    key={`${c.platform}:${c.id}`}
-                    name={c.name}
-                    active={c.state?.active}
-                    groupCount={c.groups.length}
-                    groupKind={c.groups[0]?.kind}
-                    badge={<CampaignStateBadge state={c.state} />}
-                    cells={
-                      <>
-                        <TableCell className="text-muted-foreground">
-                          {c.platform === "meta" ? "Meta" : "Google"}
-                          {c.type ? ` · ${c.type}` : ""}
-                        </TableCell>
-                        <MetricCells row={c} view={view} />
-                      </>
-                    }
-                  >
-                    {c.groups.map((g) => (
-                      <GroupRow
-                        key={g.id}
-                        kind={titleCase(g.kind)}
-                        name={g.name}
-                        adCount={adsOf(c.platform, g.id).length}
-                        badge={<CampaignStateBadge state={g.state} />}
-                        cells={
-                          <>
-                            <TableCell />
-                            <MetricCells row={g} view={view} />
-                          </>
-                        }
-                      >
-                        {adsOf(c.platform, g.id).map((ad) => (
-                          <AdRow
-                            key={ad.id}
-                            name={ad.name}
-                            badge={<CampaignStateBadge state={states.meta?.[ad.id]} />}
-                            cells={
-                              <>
-                                <TableCell />
-                                <MetricCells row={{ ...ad, clicks: ad.linkClicks }} view={view} />
-                              </>
-                            }
-                          />
-                        ))}
-                      </GroupRow>
-                    ))}
-                  </CampaignRow>
-                ))}
-              </TableBody>
-            </Table>
-            </CampaignFilter>
-          ) : (
-            <p className="py-10 text-center text-sm text-muted-foreground">
-              No {view === "installs" ? "install" : "clicks"} campaigns ran in these dates
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      <CampaignsCard o={o} view={view} states={states} metaAds={metaAds} />
 
       <Card>
         <CardHeader>
@@ -536,47 +414,6 @@ function platformNotes(platforms: PlatformSummary[], range: StoreRange) {
     }
   }
   return notes;
-}
-
-const istDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-const istDateTime = (d: Date) =>
-  d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
-
-/**
- * How far a platform's numbers go: the moment of its last sync when that was on its last day (so
- * today so far), otherwise just its last day.
- */
-function dataUpTo(p: PlatformSummary) {
-  if (!p.through) return "—";
-  return p.updatedAt && istDay(p.updatedAt) === p.through ? istDateTime(p.updatedAt) : shortDate(p.through);
-}
-
-/** The number cells of a campaign or group row. */
-function MetricCells({ row, view }: { row: Pick<OverviewCampaign, "spend" | "impressions" | "clicks" | "installs">; view: CampaignKind }) {
-  return (
-    <>
-      <Num value={inr.format(row.spend)} />
-      <Num value={formatNumber(row.impressions)} />
-      <Num value={formatNumber(row.clicks)} />
-      <Num value={pct(ratio(row.clicks, row.impressions))} />
-      {view === "installs" ? (
-        <>
-          <Num value={installs(row.installs)} muted={row.installs === null} />
-          <Num value={money(ratio(row.spend, row.installs))} last />
-        </>
-      ) : (
-        <Num value={money(ratio(row.spend, row.clicks))} last />
-      )}
-    </>
-  );
-}
-
-function Num({ value, muted = false, last = false }: { value: string; muted?: boolean; last?: boolean }) {
-  return (
-    <TableCell className={`text-right tabular-nums whitespace-nowrap${last ? " pr-6" : ""}${muted ? " text-muted-foreground" : ""}`}>
-      {value}
-    </TableCell>
-  );
 }
 
 /** From this India day on, the App installs column shows only the total, without the referral code split. */

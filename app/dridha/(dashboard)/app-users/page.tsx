@@ -3,7 +3,6 @@ import { connection } from "next/server";
 import {
   AppleIcon,
   DownloadIcon,
-  InfoIcon,
   MegaphoneIcon,
   PlayIcon,
   SmartphoneIcon,
@@ -13,7 +12,8 @@ import {
   UsersIcon,
   WalletIcon,
 } from "lucide-react";
-import { DailyTable, cost, count, percent, spent } from "@/components/app-users/daily-table";
+import { DailyCard } from "@/components/app-users/daily-card";
+import { cost, count, percent, spent } from "@/components/app-users/daily-table";
 import { GroupsView } from "@/components/app-users/groups-view";
 import { InstalledView, StoresSynced } from "@/components/app-users/installed-view";
 import { InstallsChart } from "@/components/app-users/installs-chart";
@@ -26,7 +26,6 @@ import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getInstallsComparison } from "@/lib/app-users/comparison";
 import { appUsersSyncStatus, syncAppUsersIfStale } from "@/lib/app-users/sync";
 import { routes } from "@/lib/routes";
@@ -236,33 +235,7 @@ async function UsersView({ range, today }: { range: StoreRange; today: string })
             </CardContent>
           </Card>
 
-          {/* As wide as the window, because the page's column is too narrow for this many columns; on small screens the two are the same. */}
-          <Card className="mx-[min(0px,calc(50%-50vw+2rem))]">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-1.5">
-                Day by day
-                <Tooltip>
-                  <TooltipTrigger
-                    render={<button type="button" aria-label="How these numbers are counted" className="text-muted-foreground hover:text-foreground" />}
-                  >
-                    <InfoIcon className="size-3.5" />
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-80 flex-col items-start gap-1.5 text-left">
-                    <p>Each source counts in its own way, so they never match exactly. Ad installs are already part of store downloads: don’t add them up.</p>
-                    <p>Downloads are first-time downloads, without reinstalls.</p>
-                    <p>Ads and app users are counted in India days. The stores’ days start at another hour (Google Play’s around 1 PM in India), so compare a week or more, not single days.</p>
-                    <p>Ad installs are what Meta and Google credit to their install campaigns. Installs from clicks campaigns only show in the downloads.</p>
-                    <p>Ad cost is the spend on install campaigns only. Per install divides it by the ad installs, as on the Ads page; per app user divides it by all new app users of days with spend, also those who didn’t come from an ad.</p>
-                    <p>App users are new accounts with a verified phone number. Their platform comes from the device id in the CMS; “Unknown” users have none.</p>
-                  </TooltipContent>
-                </Tooltip>
-              </CardTitle>
-              <CardDescription>Newest first. “—” means that source has no number for the day.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <DailyTable days={days} totals={t} same={same} />
-            </CardContent>
-          </Card>
+          <DailyCard days={days} totals={t} same={same} />
         </>
       )}
     </div>
