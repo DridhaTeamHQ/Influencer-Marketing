@@ -1,5 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { BestMetaAds } from "@/components/ads/best-ads";
+import type { CampaignKind } from "@/components/ads/campaign-kind-tabs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -8,11 +10,11 @@ import { routes } from "@/lib/routes";
 import type { StoreRange } from "@/lib/stores/range";
 
 const reports = {
+  ads: "Best ads",
   traffic: "Traffic and frequency",
   conversions: "Actions and conversions",
   video: "Video",
   adsets: "Ad sets",
-  ads: "Ads",
   placements: "Placements",
   demographics: "Age and gender",
   countries: "Countries",
@@ -27,11 +29,12 @@ function displayNumber(value: string | undefined, formatter = number) {
   return value == null || !Number.isFinite(Number(value)) ? "—" : formatter.format(Number(value));
 }
 
-export function MetaAdsReports({ range, report, view, currency }: {
+export function MetaAdsReports({ range, report = "ads", view, currency }: {
   range: StoreRange;
+  /** Which ads work best is what people come for, so that one is open first. */
   report?: MetaAdsReportKey;
   /** The campaign-kind tab, kept when a report opens. */
-  view: string;
+  view: CampaignKind;
   currency: string;
 }) {
   const query = new URLSearchParams({ platform: "meta", view });
@@ -62,11 +65,13 @@ export function MetaAdsReports({ range, report, view, currency }: {
             </Button>
           ))}
         </nav>
-        {report && (
-          <Suspense key={`${report}:${range.from}:${range.to}`} fallback={<p role="status" className="text-sm text-muted-foreground">Loading {reports[report].toLowerCase()}…</p>}>
+        <Suspense key={`${report}:${view}:${range.from}:${range.to}`} fallback={<p role="status" className="text-sm text-muted-foreground">Loading {reports[report].toLowerCase()}…</p>}>
+          {report === "ads" ? (
+            <BestMetaAds range={range} view={view} money={new Intl.NumberFormat("en-IN", { style: "currency", currency })} />
+          ) : (
             <MetaAdsDetail report={report} range={range} currency={currency} />
-          </Suspense>
-        )}
+          )}
+        </Suspense>
       </CardContent>
     </Card>
   );

@@ -11,7 +11,9 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
+import { CampaignFilter } from "@/components/ads/campaign-filter";
 import { CampaignRow } from "@/components/ads/campaign-row";
+import { AdRow, GroupRow } from "@/components/ads/group-row";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
@@ -25,6 +27,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { CHANNEL_LABELS } from "@/lib/ads/google-ads";
+import { loadAdsByAdSet } from "@/lib/ads/best-ads";
+import { loadCampaignStates } from "@/lib/ads/campaign-status";
 import { getAppInstallsByDay } from "@/lib/app-users/stats";
 import { getAdsOverview, type AdsOverviewData, type OverviewCampaign, type PlatformKey, type PlatformSummary } from "@/lib/ads/overview";
 import { formatNumber, timeAgo } from "@/lib/format";
@@ -77,12 +81,16 @@ const kindSpend = (day: { spend: number; installSpend: number | null } | undefin
 
 export async function AdsOverview({ range, view }: { range: StoreRange; view: CampaignKind }) {
   await connection();
-  const [o, allowance, appInstalls] = await Promise.all([
+  const [o, allowance, appInstalls, states, metaAds] = await Promise.all([
     getAdsOverview(range, channelLabel, { withGroups: true }),
     allAdsFetchAllowance(),
     // New accounts in the app (App Users page), shown beside the ad platforms' install counts, never added to them.
     getAppInstallsByDay(range.from, range.to),
+    loadCampaignStates(),
+    loadAdsByAdSet(range),
   ]);
+  /** The ads inside a group: only Meta's ad sets have them, Google mixes videos and texts itself. */
+  const adsOf = (platform: PlatformKey, groupId: string) => (platform === "meta" ? (metaAds.get(groupId) ?? []) : []);
   const { included } = o;
   const notes = platformNotes(o.platforms, range);
 
@@ -182,7 +190,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
             {view === "installs"
               ? "Every install campaign that ran in these dates, most spent first. Installs are each platform’s own count; CPI is spend ÷ installs."
               : "Every clicks campaign that ran in these dates, most spent first. CPC is spend ÷ clicks."}
-            {campaigns.some((c) => c.groups.length) ? " Click a campaign to see the groups inside it." : ""}
+            {campaigns.some((c) => c.groups.length) ? " Click a campaign to see the groups inside it, and a Meta ad set to see its ads." : ""}
             {included.some((p) => p.campaignsPartial) ? " Meta’s campaign numbers don’t cover every day yet." : ""}
           </CardDescription>
           <CardAction className="space-y-0.5 text-right text-sm">
@@ -195,6 +203,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
         </CardHeader>
         <CardContent className="px-0">
           {campaigns.length ? (
+            <CampaignFilter states={campaigns.map((c) => c.state?.active)}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -219,6 +228,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
                   <CampaignRow
                     key={`${c.platform}:${c.id}`}
                     name={c.name}
+                    active={c.state?.active}
                     groupCount={c.groups.length}
                     groupKind={c.groups[0]?.kind}
                     badge={<CampaignStateBadge state={c.state} />}
@@ -233,24 +243,39 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
                     }
                   >
                     {c.groups.map((g) => (
-                      <TableRow key={g.id} className="bg-muted/40 text-muted-foreground">
-                        <TableCell className="min-w-64 pl-12 whitespace-normal">
-                          <div className="border-l-2 border-primary/40 pl-3">
-                            <span className="block text-xs">{titleCase(g.kind)}</span>
-                            <div className="flex items-start gap-2">
-                              <span className="text-foreground">{g.name}</span>
-                              <CampaignStateBadge state={g.state} />
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell />
-                        <MetricCells row={g} view={view} />
-                      </TableRow>
+                      <GroupRow
+                        key={g.id}
+                        kind={titleCase(g.kind)}
+                        name={g.name}
+                        adCount={adsOf(c.platform, g.id).length}
+                        badge={<CampaignStateBadge state={g.state} />}
+                        cells={
+                          <>
+                            <TableCell />
+                            <MetricCells row={g} view={view} />
+                          </>
+                        }
+                      >
+                        {adsOf(c.platform, g.id).map((ad) => (
+                          <AdRow
+                            key={ad.id}
+                            name={ad.name}
+                            badge={<CampaignStateBadge state={states.meta?.[ad.id]} />}
+                            cells={
+                              <>
+                                <TableCell />
+                                <MetricCells row={{ ...ad, clicks: ad.linkClicks }} view={view} />
+                              </>
+                            }
+                          />
+                        ))}
+                      </GroupRow>
                     ))}
                   </CampaignRow>
                 ))}
               </TableBody>
             </Table>
+            </CampaignFilter>
           ) : (
             <p className="py-10 text-center text-sm text-muted-foreground">
               No {view === "installs" ? "install" : "clicks"} campaigns ran in these dates

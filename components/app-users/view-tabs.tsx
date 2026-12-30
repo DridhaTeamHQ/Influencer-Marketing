@@ -1,16 +1,17 @@
 import Link from "next/link";
-import { SmartphoneIcon, UsersIcon } from "lucide-react";
+import { CalendarDaysIcon, SmartphoneIcon, UsersIcon } from "lucide-react";
 import { PendingNav } from "@/components/pending-nav";
 import { routes } from "@/lib/routes";
 import type { StoreRange } from "@/lib/stores/range";
 
 /** The App Users page shows one of these at a time, picked with ?tab=. */
-export type AppUsersTab = "users" | "installed";
+export type AppUsersTab = "users" | "groups" | "installed";
 
-export const parseAppUsersTab = (value: unknown): AppUsersTab => (value === "installed" ? "installed" : "users");
+export const parseAppUsersTab = (value: unknown): AppUsersTab => (value === "installed" || value === "groups" ? value : "users");
 
 const TABS: { key: AppUsersTab; label: string; icon: React.ReactNode }[] = [
   { key: "users", label: "Downloads & users", icon: <UsersIcon /> },
+  { key: "groups", label: "By week & code", icon: <CalendarDaysIcon /> },
   { key: "installed", label: "Installed & deleted", icon: <SmartphoneIcon /> },
 ];
 

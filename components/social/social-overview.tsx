@@ -3,9 +3,11 @@ import { connection } from "next/server";
 import { EyeIcon, ImageIcon, PercentIcon, SparklesIcon, TrophyIcon, UsersIcon } from "lucide-react";
 import { StatCard } from "@/components/analytics/stat-card";
 import { PageHeader } from "@/components/page-header";
+import { PendingNav } from "@/components/pending-nav";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -22,7 +24,7 @@ import {
   type ContentItem,
   type PlatformSummary,
 } from "@/lib/social/overview";
-import { parseStoreRange } from "@/lib/stores/range";
+import { parseStoreRange, type StoreRange } from "@/lib/stores/range";
 import { cn } from "@/lib/utils";
 
 const TITLE = "Social overview";
@@ -36,6 +38,17 @@ const signed = (n: number) => `${n > 0 ? "+" : ""}${formatNumber(n)}`;
 /** Engagement rate for picking a winner: a handful of views gives a meaningless rate, so those don't compete. */
 const MIN_VIEWS_TO_RANK = 100;
 const rankedRate = (s: ConnectedSummary) => (s.current.views >= MIN_VIEWS_TO_RANK ? engagementRate(s.current) : null);
+
+/** Kinds of posts to pick in the top content, with `?posts=`; anything else (links, text) only shows under All. */
+const POST_TYPES = {
+  all: { label: "All", kinds: [] },
+  video: { label: "Reels & videos", kinds: ["Reel", "Short", "Video"] },
+  photo: { label: "Images", kinds: ["Photo"] },
+  carousel: { label: "Carousels", kinds: ["Carousel"] },
+} satisfies Record<string, { label: string; kinds: string[] }>;
+type PostType = keyof typeof POST_TYPES;
+const ofType = (content: ContentItem[], type: PostType) =>
+  type === "all" ? content : content.filter((c) => (POST_TYPES[type].kinds as string[]).includes(c.kind));
 
 export function SocialOverviewSkeleton() {
   return (
@@ -63,6 +76,7 @@ export async function SocialOverview({ searchParams }: { searchParams: Promise<R
   await connection();
   const params = await searchParams;
   const range = parseStoreRange(params);
+  const posts: PostType = typeof params.posts === "string" && Object.hasOwn(POST_TYPES, params.posts) ? (params.posts as PostType) : "all";
   const overview = await getSocialOverview(range);
   const connected = overview.filter(isConnected);
 
@@ -103,7 +117,7 @@ export async function SocialOverview({ searchParams }: { searchParams: Promise<R
           {shortDate(range.from)} – {shortDate(range.to)}
           <span className="ml-2 text-sm font-normal text-muted-foreground">{range.days} days</span>
         </h2>
-        <StoreRangeFilter range={range} basePath={routes.social} />
+        <StoreRangeFilter range={range} basePath={routes.social} params={posts === "all" ? {} : { posts }} />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -143,7 +157,7 @@ export async function SocialOverview({ searchParams }: { searchParams: Promise<R
 
       {connected.length > 0 && <HeadToHead connected={connected} />}
 
-      {connected.length > 0 && <TopContent content={content} />}
+      {connected.length > 0 && <TopContent all={content} type={posts} range={range} />}
     </div>
   );
 }
@@ -329,12 +343,17 @@ function HeadToHead({ connected }: { connected: ConnectedSummary[] }) {
 }
 
 /** Posts and videos from every platform published in these dates. */
-function TopContent({ content }: { content: ContentItem[] }) {
+function TopContent({ all, type, range }: { all: ContentItem[]; type: PostType; range: StoreRange }) {
+  const content = ofType(all, type);
+  // Only the kinds we posted in these dates; with one kind there's nothing to pick.
+  const types = (Object.keys(POST_TYPES) as PostType[]).filter((t) => t === "all" || t === type || ofType(all, t).length);
+  const dates: Record<string, string> = range.key === "custom" ? { from: range.from, to: range.to } : { range: range.key };
   const perView = (c: ContentItem) => (c.views ? c.interactions / c.views : 0);
   const tabs = [
     { key: "views", title: "Most viewed", items: [...content].sort((a, b) => b.views - a.views) },
     { key: "engagement", title: "Most engaging", items: [...content].filter((c) => c.views >= 10).sort((a, b) => perView(b) - perView(a)) },
     { key: "comments", title: "Most comments", items: [...content].sort((a, b) => b.comments - a.comments) },
+    { key: "shares", title: "Most shared", items: [...content].sort((a, b) => b.shares - a.shares) },
   ];
   return (
     <Card className="pb-0">
@@ -346,7 +365,7 @@ function TopContent({ content }: { content: ContentItem[] }) {
             <Badge variant="secondary">{content.length}</Badge>
           </CardAction>
         </CardHeader>
-        <div className="overflow-x-auto px-6 pt-4 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 overflow-x-auto px-6 pt-4 pb-4">
           <TabsList>
             {tabs.map((t) => (
               <TabsTrigger key={t.key} value={t.key}>
@@ -354,6 +373,24 @@ function TopContent({ content }: { content: ContentItem[] }) {
               </TabsTrigger>
             ))}
           </TabsList>
+          {types.length > 2 && (
+            <PendingNav>
+              <ButtonGroup aria-label="Post type">
+                {types.map((t) => (
+                  <Button
+                    key={t}
+                    size="sm"
+                    variant={t === type ? "secondary" : "outline"}
+                    nativeButton={false}
+                    render={<Link href={`${routes.social}?${new URLSearchParams({ ...dates, ...(t !== "all" && { posts: t }) })}`} scroll={false} />}
+                    aria-current={t === type ? "page" : undefined}
+                  >
+                    {POST_TYPES[t].label}
+                  </Button>
+                ))}
+              </ButtonGroup>
+            </PendingNav>
+          )}
         </div>
         {tabs.map((t) => (
           <TabsContent key={t.key} value={t.key}>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
+import { useCampaignShown } from "@/components/ads/campaign-filter";
 import { TableCell, TableRow } from "@/components/ui/table";
 
 /**
@@ -14,6 +15,7 @@ export function CampaignRow({
   groupCount,
   groupKind = "ad set",
   badge,
+  active,
   cells,
   children,
 }: {
@@ -21,10 +23,14 @@ export function CampaignRow({
   groupCount: number;
   groupKind?: string;
   badge?: React.ReactNode;
+  /** Running right now, for the Active / Paused filter; null when not known. */
+  active?: boolean | null;
   cells: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const shown = useCampaignShown(active);
+  if (!shown) return null;
   return (
     <>
       {/* No tint when open: only the groups under it are tinted. */}

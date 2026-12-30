@@ -10,6 +10,7 @@ import { InfluencerFormDialog } from "@/components/influencers/influencer-form-d
 import { InfluencerToolbar } from "@/components/influencers/influencer-toolbar";
 import { ProfileButton } from "@/components/influencers/profile-button";
 import { NotesInfo } from "@/components/stores/accuracy-badge";
+import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -19,9 +20,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { getInfluencerList, type InfluencerListRow } from "@/lib/analytics";
 import { formatCompact, formatNumber, formatPeriod, PERIOD_BADGE, periodStatus, PLATFORM_LABELS } from "@/lib/format";
 import type { SocialPlatform } from "@/lib/generated/prisma/enums";
-import { listQuery, PAGE_SIZE, parseListParams, type ListParams } from "@/lib/list-params";
+import { listFilters, listQuery, PAGE_SIZE, parseListParams, type ListParams } from "@/lib/list-params";
 import { prisma } from "@/lib/prisma";
 import { routes } from "@/lib/routes";
+import { parseStoreRange, type StoreRange } from "@/lib/stores/range";
+import { dbDate } from "@/lib/stores/shared";
 import { getBaseUrl, partnerUrl, trackingUrl } from "@/lib/tracking";
 
 const DESCRIPTION = "Everyone promoting DailyMattr, with their download links and referral codes.";
@@ -46,11 +49,15 @@ export default function InfluencersPage(props: PageProps<"/dridha/influencers">)
 
 async function InfluencerList({ searchParams }: { searchParams: PageProps<"/dridha/influencers">["searchParams"] }) {
   await connection();
-  const params = parseListParams(await searchParams);
+  const query = await searchParams;
+  const params = parseListParams(query);
+  // The days clicks and sign-ups are counted for, today included; the last 7 unless others are picked.
+  const range = parseStoreRange(query, undefined, { defaultKey: "7d", endLagDays: 0 });
+  const dates: Record<string, string> = range.key === "custom" ? { from: range.from, to: range.to } : range.key === "7d" ? {} : { range: range.key };
   const [{ rows, total, pageCount, counts }, baseUrl, linkedin] = await Promise.all([
-    getInfluencerList(params),
+    getInfluencerList({ ...params, from: range.from, to: range.to }),
     getBaseUrl(),
-    getLinkedInPartner(),
+    getLinkedInPartner(range),
   ]);
 
   const addButton = (
@@ -98,7 +105,11 @@ async function InfluencerList({ searchParams }: { searchParams: PageProps<"/drid
       </PageHeader>
 
       <div className="space-y-4">
-        <InfluencerToolbar params={params} counts={counts} />
+        <InfluencerToolbar params={params} counts={counts} dates={dates} />
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-sm text-muted-foreground">Clicks and sign-ups in</span>
+          <StoreRangeFilter range={range} basePath={routes.influencers} params={listFilters(params)} keys={["7d", "all"]} />
+        </div>
 
         <Card className="gap-0 py-0">
           {rows.length === 0 && !partner ? (
@@ -124,14 +135,14 @@ async function InfluencerList({ searchParams }: { searchParams: PageProps<"/drid
                   <TableHead className="hidden md:table-cell">Platform</TableHead>
                   <TableHead>Share</TableHead>
                   <TableHead className="hidden lg:table-cell">Campaign</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell">Clicks (7d)</TableHead>
+                  <TableHead className="hidden text-right sm:table-cell">Clicks</TableHead>
                   <TableHead className="hidden text-right min-[1160px]:table-cell">
                     Sign-ups{" "}
                     <NotesInfo
                       label="About sign-ups"
                       notes={[
-                        "App accounts made with this influencer’s referral code, all time.",
-                        "— means nobody has used the code in the app. If they were given another code, edit the influencer and enter that one.",
+                        "App accounts made with this influencer’s referral code in the picked dates.",
+                        "— means nobody used the code in the app. If they were given another code, edit the influencer and enter that one.",
                       ]}
                     />
                   </TableHead>
@@ -155,7 +166,7 @@ async function InfluencerList({ searchParams }: { searchParams: PageProps<"/drid
               <span className="tabular-nums">
                 {from}–{to} of {formatNumber(total)}
               </span>
-              <Pagination page={page} pageCount={pageCount} params={params} />
+              <Pagination page={page} pageCount={pageCount} params={params} dates={dates} />
             </div>
           )}
         </Card>
@@ -165,16 +176,16 @@ async function InfluencerList({ searchParams }: { searchParams: PageProps<"/drid
 }
 
 /** Tamada Media's LinkedIn link. It is a partner link (/go/), so its clicks are counted apart from influencers. */
-async function getLinkedInPartner() {
+async function getLinkedInPartner({ from, to }: StoreRange) {
   const link = await prisma.partnerLink.findFirst({
     where: { channel: "LinkedIn" },
     orderBy: { createdAt: "asc" },
   });
   if (!link) return null;
-  const last7 = await prisma.partnerClick.count({
-    where: { isBot: false, linkId: link.id, createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } },
+  const clicks = await prisma.partnerClick.count({
+    where: { isBot: false, linkId: link.id, createdAt: { gte: dbDate(from), lt: new Date(dbDate(to).getTime() + 86_400_000) } },
   });
-  return { ...link, last7 };
+  return { ...link, clicks };
 }
 
 type LinkedInPartner = NonNullable<Awaited<ReturnType<typeof getLinkedInPartner>>>;
@@ -183,9 +194,9 @@ function partnerMatches(partner: LinkedInPartner, params: ListParams) {
   const q = params.q.trim().toLowerCase();
   return (
     (params.platform === "all" || params.platform === "LINKEDIN") &&
-    // It has no dates: it runs until it's paused.
-    (params.campaign === "all" || params.campaign === "running") &&
-    (params.status === "all" || (params.status === "active") === partner.isActive) &&
+    params.size === "all" &&
+    // It has no dates, so it never ends: it runs until it's paused.
+    (params.status === "all" || params.status === (partner.isActive ? "active" : "paused")) &&
     (!q || partner.name.toLowerCase().includes(q) || partner.slug.toLowerCase().includes(q))
   );
 }
@@ -216,7 +227,7 @@ function LinkedInPartnerRow({ partner, baseUrl }: { partner: LinkedInPartner; ba
         <span className="text-xs text-muted-foreground">Ongoing</span>
       </TableCell>
       <TableCell className="hidden text-right font-medium tabular-nums sm:table-cell">
-        {formatNumber(partner.last7)}
+        {formatNumber(partner.clicks)}
       </TableCell>
       <TableCell className="hidden text-right text-muted-foreground min-[1160px]:table-cell">—</TableCell>
       <TableCell className="hidden sm:table-cell">
@@ -299,13 +310,18 @@ function InfluencerRow({ inf, baseUrl }: { inf: InfluencerListRow; baseUrl: stri
         <PeriodCell start={inf.periodStart} end={inf.periodEnd} />
       </TableCell>
       <TableCell className="hidden text-right font-medium tabular-nums sm:table-cell">
-        {formatNumber(inf.last7)}
+        {formatNumber(inf.clicks)}
       </TableCell>
       <TableCell className="hidden text-right font-medium tabular-nums min-[1160px]:table-cell">
         {inf.signups ? formatNumber(inf.signups) : <span className="font-normal text-muted-foreground">—</span>}
       </TableCell>
       <TableCell className="hidden sm:table-cell">
-        {inf.isActive ? (
+        {inf.isActive && periodStatus(inf.periodStart, inf.periodEnd) === "Ended" ? (
+          <Badge variant="secondary" className={PERIOD_BADGE.Ended} title="The campaign’s dates are over. The link still works.">
+            <span className="size-1.5 rounded-full bg-current" />
+            Ended
+          </Badge>
+        ) : inf.isActive ? (
           <Badge
             variant="secondary"
             className="bg-primary/10 text-primary dark:bg-primary/30 dark:text-primary-foreground"
@@ -336,16 +352,18 @@ function PeriodCell({ start, end }: { start: Date | null; end: Date | null }) {
   return (
     <div className="flex flex-col items-start gap-1">
       <span className="text-sm whitespace-nowrap">{label}</span>
-      <Badge variant="secondary" className={PERIOD_BADGE[status]}>
-        {status}
-      </Badge>
+      {status !== "Ended" && (
+        <Badge variant="secondary" className={PERIOD_BADGE[status]}>
+          {status}
+        </Badge>
+      )}
     </div>
   );
 }
 
-function Pagination({ page, pageCount, params }: { page: number; pageCount: number; params: ListParams }) {
+function Pagination({ page, pageCount, params, dates }: { page: number; pageCount: number; params: ListParams; dates: Record<string, string> }) {
   if (pageCount <= 1) return null;
-  const href = (p: number) => `${routes.influencers}${listQuery({ ...params, page: p })}`;
+  const href = (p: number) => `${routes.influencers}${listQuery({ ...params, page: p }, dates)}`;
   return (
     <div className="flex items-center gap-2">
       <span className="hidden tabular-nums sm:inline">

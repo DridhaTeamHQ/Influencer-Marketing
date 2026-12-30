@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { after, connection } from "next/server";
@@ -10,6 +11,7 @@ import { BreakdownChart } from "@/components/stores/breakdown-chart";
 import { DailyTrendChart } from "@/components/stores/daily-trend-chart";
 import { StoreChart, type ChartStore } from "@/components/stores/store-chart";
 import { PendingNav } from "@/components/pending-nav";
+import { StoreHealth, StoreHealthSkeleton, StoreReviews } from "@/components/stores/store-health";
 import { StoreRangeFilter } from "@/components/stores/store-range-filter";
 import { SyncButton } from "@/components/stores/sync-button";
 import { Badge } from "@/components/ui/badge";
@@ -338,6 +340,10 @@ export async function StoreDashboard({
         )}
       </div>
 
+      <Suspense key={`${view}:${range.from}:${range.to}`} fallback={<StoreHealthSkeleton count={overall ? 4 : 2} />}>
+        <StoreHealth stores={stores.map((store, i) => ({ store, report: reports[i]! }))} range={range} />
+      </Suspense>
+
       {referrals && <ReferralSection {...referrals} />}
 
       {!overall && (
@@ -377,6 +383,10 @@ export async function StoreDashboard({
 
       {/* Keyed so the tabs start over on the new view's first tab. */}
       <BreakdownCard key={view} report={report} />
+
+      <Suspense key={`reviews:${view}`} fallback={<Skeleton className="h-64 rounded-xl" />}>
+        <StoreReviews stores={stores} />
+      </Suspense>
 
       <DailyTable
         report={report}

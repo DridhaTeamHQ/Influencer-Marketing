@@ -1,5 +1,6 @@
 import { cost, count, percent, spent } from "@/components/app-users/daily-table";
 import { getAdsOverview, phonePlatformOf, type OverviewCampaign } from "@/lib/ads/overview";
+import { loadGoogleCreatives } from "@/lib/ads/google-ads";
 import { percentChange } from "@/lib/analytics";
 import { getInstallsComparison, totalsOf, type ComparisonDay, type ComparisonTotals } from "@/lib/app-users/comparison";
 import { getPlatformCosts } from "@/lib/dashboard/platform-costs";
@@ -129,11 +130,18 @@ async function adFacts(from: string, to: string, days: ComparisonDay[], today: s
   const perUser = (await getPlatformCosts(days, today)).flatMap((p) =>
     p.costPerUser ? [`- ${p.label}: ${cost(p.costPerUser)} (${spent(p.spend)} spent, ${count(p.users)} new users on days with ads)`] : [],
   );
+  const disapproved = await loadGoogleCreatives(parseStoreRange({ from, to })).then(
+    ({ data }) => data.filter((c) => c.app && c.disapproved),
+    () => [],
+  );
   const clicks = sum(campaigns.filter((c) => c.kind === "clicks").map((c) => c.spend));
   return [
     "Install campaigns:",
     ...(lines.length ? lines : ["- none ran"]),
     ...(perUser.length ? ["Install ad spend per new registered user, by phone platform:", ...perUser] : []),
+    ...(disapproved.length
+      ? [`Google disapproved ${count(disapproved.length)} videos or texts in the install ads, so they don't run: ${disapproved.map((c) => `"${c.name}" (${c.disapproved})`).join(", ")}`]
+      : []),
     ...(clicks ? [`Clicks campaigns (buy visits, not installs; never compare with installs): ${spent(clicks)} spent`] : []),
     ...platforms.filter((p) => p.missing).map((p) => `${p.label} has no numbers: ${p.missing}`),
   ];

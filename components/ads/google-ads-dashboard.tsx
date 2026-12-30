@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import {
@@ -8,6 +9,8 @@ import {
   PercentIcon,
   WalletIcon,
 } from "lucide-react";
+import { BestGoogleCreatives } from "@/components/ads/best-ads";
+import { CampaignFilter, CampaignRows } from "@/components/ads/campaign-filter";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
@@ -233,7 +236,9 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
           <CardDescription>{view === "installs" ? "App campaigns" : "Clicks campaigns"} that ran in these dates, most spent first.</CardDescription>
         </CardHeader>
         <CardContent className="px-0">
-          <CampaignsTable campaigns={list} money={money} view={view} states={states} />
+          <CampaignFilter states={list.map((c) => states?.[c.id]?.active)}>
+            <CampaignsTable campaigns={list} money={money} view={view} states={states} />
+          </CampaignFilter>
         </CardContent>
       </Card>
 
@@ -285,6 +290,7 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
 
 /** The extra reports, one at a time, picked with ?report= like the Meta page's. They cover all campaigns. */
 export const GOOGLE_REPORTS = {
+  creatives: "Best videos and texts",
   networks: "Where the ads ran",
   cities: "Cities",
   assets: "Asset groups",
@@ -297,6 +303,7 @@ export function parseGoogleAdsReport(value: string | string[] | undefined): Goog
 }
 
 const REPORT_NOTES: Record<GoogleAdsReportKey, string> = {
+  creatives: "Every video, headline and description in the ads, the one with the most results first.",
   networks: "Spend and installs by Google network, most spent first.",
   cities: "Where the people who saw the ads were, as Google matched them. Most spent first.",
   assets: "Each group of ad creatives (images, videos, headlines) in Performance Max, most spent first.",
@@ -304,7 +311,7 @@ const REPORT_NOTES: Record<GoogleAdsReportKey, string> = {
 
 function GoogleReports({
   range,
-  report,
+  report = "creatives",
   view,
   money,
   data,
@@ -328,7 +335,7 @@ function GoogleReports({
     <Card id="google-reports">
       <CardHeader>
         <CardTitle>More Google reports</CardTitle>
-        <CardDescription>These cover all Google campaigns, install and clicks.</CardDescription>
+        {report !== "creatives" && <CardDescription>This covers all Google campaigns, install and clicks.</CardDescription>}
       </CardHeader>
       <CardContent className="space-y-4">
         <nav aria-label="Google reports" className="flex flex-wrap gap-2">
@@ -345,9 +352,13 @@ function GoogleReports({
             </Button>
           ))}
         </nav>
-        {report && (
-          <div className="space-y-2">
-            <p className="text-sm text-muted-foreground">{REPORT_NOTES[report]}</p>
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">{REPORT_NOTES[report]}</p>
+          {report === "creatives" ? (
+            <Suspense key={`${view}:${range.from}:${range.to}`} fallback={<p role="status" className="text-sm text-muted-foreground">Loading the ads…</p>}>
+              <BestGoogleCreatives range={range} view={view} money={money} />
+            </Suspense>
+          ) : (
             <div className="max-h-[28rem] overflow-y-auto rounded-lg border">
               <BreakdownTable
                 nameLabel={report === "networks" ? "Network" : report === "cities" ? "City" : "Asset group"}
@@ -356,8 +367,8 @@ function GoogleReports({
                 money={money}
               />
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </CardContent>
     </Card>
   );
@@ -401,7 +412,8 @@ function CampaignsTable({
       </TableHeader>
       <TableBody>
         {campaigns.map((c) => (
-          <TableRow key={c.id}>
+          <CampaignRows key={c.id} active={states?.[c.id]?.active}>
+          <TableRow>
             <TableCell className="max-w-72 pl-6">
               <div className="flex items-center gap-2">
                 <span className="truncate font-medium" title={c.name}>
@@ -424,6 +436,7 @@ function CampaignsTable({
               <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.clicks))}</TableCell>
             )}
           </TableRow>
+          </CampaignRows>
         ))}
       </TableBody>
     </Table>

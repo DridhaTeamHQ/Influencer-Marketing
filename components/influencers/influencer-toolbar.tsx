@@ -9,11 +9,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PLATFORM_LABELS } from "@/lib/format";
 import {
-  LIST_CAMPAIGNS,
+  LIST_SIZES,
   LIST_PLATFORMS,
   LIST_SORTS,
   listQuery,
-  type ListCampaign,
+  type ListSize,
   type ListParams,
   type ListPlatform,
   type ListSort,
@@ -21,7 +21,7 @@ import {
 } from "@/lib/list-params";
 
 const sortItems = Object.entries(LIST_SORTS).map(([value, label]) => ({ value, label }));
-const campaignItems = Object.entries(LIST_CAMPAIGNS).map(([value, label]) => ({ value, label }));
+const sizeItems = Object.entries(LIST_SIZES).map(([value, label]) => ({ value, label }));
 const platformItems = [
   { value: "all", label: "All platforms" },
   ...LIST_PLATFORMS.map((p) => ({ value: p, label: PLATFORM_LABELS[p] })),
@@ -30,9 +30,12 @@ const platformItems = [
 export function InfluencerToolbar({
   params,
   counts,
+  dates,
 }: {
   params: ListParams;
-  counts: { all: number; active: number; paused: number };
+  counts: Record<ListStatus, number>;
+  /** The picked dates' URL params, kept while filtering. */
+  dates: Record<string, string>;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -42,7 +45,7 @@ export function InfluencerToolbar({
   function go(next: Partial<ListParams>) {
     // Any change of search, filter or sort starts again from page 1.
     startTransition(() => {
-      router.replace(`${pathname}${listQuery({ ...params, ...next })}`, { scroll: false });
+      router.replace(`${pathname}${listQuery({ ...params, ...next }, dates)}`, { scroll: false });
     });
   }
 
@@ -63,6 +66,9 @@ export function InfluencerToolbar({
           </TabsTrigger>
           <TabsTrigger value="active">
             Active <span className="text-muted-foreground tabular-nums">{counts.active}</span>
+          </TabsTrigger>
+          <TabsTrigger value="ended">
+            Ended <span className="text-muted-foreground tabular-nums">{counts.ended}</span>
           </TabsTrigger>
           <TabsTrigger value="paused">
             Paused <span className="text-muted-foreground tabular-nums">{counts.paused}</span>
@@ -87,12 +93,12 @@ export function InfluencerToolbar({
         </SelectContent>
       </Select>
 
-      <Select items={campaignItems} value={params.campaign} onValueChange={(v) => go({ campaign: v as ListCampaign })}>
-        <SelectTrigger className="w-full sm:w-36" aria-label="Filter by campaign dates">
+      <Select items={sizeItems} value={params.size} onValueChange={(v) => go({ size: v as ListSize })}>
+        <SelectTrigger className="w-full sm:w-36" aria-label="Filter by followers">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {campaignItems.map((c) => (
+          {sizeItems.map((c) => (
             <SelectItem key={c.value} value={c.value}>
               {c.label}
             </SelectItem>
@@ -100,7 +106,7 @@ export function InfluencerToolbar({
         </SelectContent>
       </Select>
 
-      <div className="flex min-w-0 flex-1 gap-2 sm:justify-end">
+      <div className="flex min-w-0 flex-1 gap-2 sm:min-w-96 sm:justify-end">
         <InputGroup className="min-w-0 flex-1 sm:max-w-xs">
           <InputGroupAddon>{pending ? <Spinner /> : <SearchIcon />}</InputGroupAddon>
           <InputGroupInput

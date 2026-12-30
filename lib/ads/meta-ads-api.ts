@@ -54,6 +54,12 @@ const dailyQueries = {
   demographics: { level: "account", breakdowns: "age,gender", fields: FIELDS },
   countries: { level: "account", breakdowns: "country", fields: FIELDS },
   devices: { level: "account", breakdowns: "device_platform", fields: FIELDS },
+  /** Each ad with its ad set and Meta's install count, for the ads inside an ad set. Last: the reports above matter more if the sync has to stop. */
+  adInstalls: {
+    level: "ad",
+    fields: `campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,${FIELDS},actions`,
+    action_breakdowns: "action_type",
+  },
 };
 
 export type MetaAdsSeries = keyof typeof dailyQueries;
@@ -172,9 +178,20 @@ export function createMetaAdsClient(accountId: string, token: string) {
       const page = await request<{ data?: { id: string; effective_status?: string; end_time?: string }[] }>(url);
       return page.data ?? [];
     },
+    /** Every ad's delivery status right now, like campaignStatuses. */
+    async adStatuses() {
+      const url = new URL(`${accountUrl}/ads`);
+      url.search = new URLSearchParams({ fields: "id,effective_status", limit: "500" }).toString();
+      const page = await request<{ data?: { id: string; effective_status?: string }[] }>(url);
+      return page.data ?? [];
+    },
     /** Every ad set over the whole range (one row per ad set, with its exact reach), read live. */
     adsetTotals(dates: MetaAdsDates) {
       return insights({ ...dailyQueries.adsetInstalls, time_range: JSON.stringify({ since: dates.from, until: dates.to }) });
+    },
+    /** Every ad over the whole range (one row per ad) with its installs, read live. */
+    adTotals(dates: MetaAdsDates) {
+      return insights({ ...dailyQueries.adInstalls, time_range: JSON.stringify({ since: dates.from, until: dates.to }) });
     },
     /** Installs per campaign over the whole range (one row per campaign), read live. */
     campaignInstallTotals(dates: MetaAdsDates) {

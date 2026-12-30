@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/lib/generated/prisma/client";
-import { PAGE_SIZE, type ListCampaign, type ListPlatform, type ListSort, type ListStatus } from "@/lib/list-params";
+import { PAGE_SIZE, type ListPlatform, type ListSize, type ListSort, type ListStatus } from "@/lib/list-params";
 import { cached, CLICKS_TTL } from "@/lib/cache";
 
 export const RANGES = { "7d": 7, "30d": 30, "90d": 90 } as const;
@@ -229,8 +229,9 @@ export type InfluencerListRow = {
   linkId: string | null;
   linkCode: string | null;
   linkActive: boolean | null;
-  last7: number;
-  /** App accounts made with their referral code, all time. */
+  /** Clicks on their link in the picked dates. */
+  clicks: number;
+  /** App accounts made with their referral code in the picked dates. */
   signups: number;
 };
 
@@ -239,60 +240,68 @@ async function readGetInfluencerList(opts: {
   status: ListStatus;
   sort: ListSort;
   platform: ListPlatform;
-  campaign: ListCampaign;
+  size: ListSize;
   page: number;
+  /** Days clicks (UTC, like every click count) and sign-ups (India) are counted for, inclusive. */
+  from: string;
+  to: string;
 }) {
   const term = opts.q.trim().replace(/^@/, "");
   const like = `%${term.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 
   // The same rules as periodStatus in lib/format.ts, on the same UTC day.
   const today = Prisma.sql`(now() AT TIME ZONE 'UTC')::date`;
-  const [upcoming, ended] = [Prisma.sql`COALESCE(i."periodStart" > ${today}, false)`, Prisma.sql`COALESCE(i."periodEnd" < ${today}, false)`];
-  const noDates = Prisma.sql`(i."periodStart" IS NULL AND i."periodEnd" IS NULL)`;
-  const campaigns: Record<ListCampaign, Prisma.Sql> = {
+  const ended = Prisma.sql`(COALESCE(i."periodEnd" < ${today}, false) AND NOT COALESCE(i."periodStart" > ${today}, false))`;
+  const statuses: Record<ListStatus, Prisma.Sql> = {
     all: Prisma.empty,
-    running: Prisma.sql`AND NOT ${noDates} AND NOT ${upcoming} AND NOT ${ended}`,
-    upcoming: Prisma.sql`AND ${upcoming}`,
-    ended: Prisma.sql`AND ${ended} AND NOT ${upcoming}`,
-    none: Prisma.sql`AND ${noDates}`,
+    active: Prisma.sql`AND i."isActive" AND NOT ${ended}`,
+    ended: Prisma.sql`AND i."isActive" AND ${ended}`,
+    paused: Prisma.sql`AND NOT i."isActive"`,
+  };
+  const sizes: Record<ListSize, Prisma.Sql> = {
+    all: Prisma.empty,
+    small: Prisma.sql`AND i.followers < 10000`,
+    medium: Prisma.sql`AND i.followers BETWEEN 10000 AND 50000`,
+    large: Prisma.sql`AND i.followers > 50000`,
+    unknown: Prisma.sql`AND i.followers IS NULL`,
   };
 
   const where = Prisma.sql`WHERE true
-    ${campaigns[opts.campaign]}
+    ${statuses[opts.status]}
+    ${sizes[opts.size]}
     ${term ? Prisma.sql`AND (i.name ILIKE ${like} OR i.handle ILIKE ${like} OR i."referralCode" ILIKE ${like} OR l.code ILIKE ${like})` : Prisma.empty}
-    ${opts.status === "active" ? Prisma.sql`AND i."isActive" = true` : Prisma.empty}
-    ${opts.status === "paused" ? Prisma.sql`AND i."isActive" = false` : Prisma.empty}
     ${opts.platform !== "all" ? Prisma.sql`AND i.platform::text = ${opts.platform}` : Prisma.empty}`;
 
   const orderBy =
     opts.sort === "name"
       ? Prisma.sql`ORDER BY lower(i.name), i."createdAt" DESC`
       : opts.sort === "clicks"
-        ? Prisma.sql`ORDER BY last7 DESC, i."createdAt" DESC`
+        ? Prisma.sql`ORDER BY clicks DESC, i."createdAt" DESC`
         : opts.sort === "signups"
           ? Prisma.sql`ORDER BY signups DESC, i."createdAt" DESC`
         : Prisma.sql`ORDER BY i."createdAt" DESC`;
 
   const offset = (Math.max(opts.page, 1) - 1) * PAGE_SIZE;
 
-  const [rows, [{ total }], statusCounts] = await Promise.all([
+  const [rows, [{ total }], [counts]] = await Promise.all([
     prisma.$queryRaw<InfluencerListRow[]>`
       WITH recent AS (
-        SELECT c."linkId", count(*)::int AS last7
+        SELECT c."linkId", count(*)::int AS clicks
         FROM "Click" c
-        WHERE c."isBot" = false AND c."createdAt" >= now() - interval '7 days'
+        WHERE c."isBot" = false AND c."createdAt" >= ${opts.from}::date AND c."createdAt" < ${opts.to}::date + 1
         GROUP BY 1
       ),
       joined AS (
         SELECT u."referralCode", count(*)::int AS signups
         FROM "AppUser" u
         WHERE u."referralCode" IS NOT NULL
+          AND ((u."joinedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date BETWEEN ${opts.from}::date AND ${opts.to}::date
         GROUP BY 1
       )
       SELECT i.id, i.name, i.handle, i.platform::text AS platform, i.followers, i."referralCode",
              i."periodStart", i."periodEnd", i."isActive",
              l.id AS "linkId", l.code AS "linkCode", l."isActive" AS "linkActive",
-             COALESCE(r.last7, 0) AS last7, COALESCE(j.signups, 0) AS signups
+             COALESCE(r.clicks, 0) AS clicks, COALESCE(j.signups, 0) AS signups
       FROM "Influencer" i
       LEFT JOIN "Link" l ON l."influencerId" = i.id
       LEFT JOIN recent r ON r."linkId" = l.id
@@ -305,17 +314,19 @@ async function readGetInfluencerList(opts: {
       FROM "Influencer" i
       LEFT JOIN "Link" l ON l."influencerId" = i.id
       ${where}`,
-    prisma.influencer.groupBy({ by: ["isActive"], _count: { _all: true } }),
+    prisma.$queryRaw<Record<ListStatus, number>[]>`
+      SELECT count(*)::int AS "all",
+        count(*) FILTER (WHERE i."isActive" AND NOT ${ended})::int AS active,
+        count(*) FILTER (WHERE i."isActive" AND ${ended})::int AS ended,
+        count(*) FILTER (WHERE NOT i."isActive")::int AS paused
+      FROM "Influencer" i`,
   ]);
-
-  const active = statusCounts.find((s) => s.isActive)?._count._all ?? 0;
-  const paused = statusCounts.find((s) => !s.isActive)?._count._all ?? 0;
 
   return {
     rows,
     total,
     pageCount: Math.max(1, Math.ceil(total / PAGE_SIZE)),
-    counts: { all: active + paused, active, paused },
+    counts,
   };
 }
 
@@ -436,7 +447,7 @@ export const getSummary = cached("analytics:getSummary", readGetSummary, { tags:
 export const getDailyClicks = cached("analytics:getDailyClicks", readGetDailyClicks, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
 export const getTopValues = cached("analytics:getTopValues", readGetTopValues, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
 export const getLeaderboard = cached("analytics:getLeaderboard", readGetLeaderboard, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
-export const getInfluencerList = cached("analytics:getInfluencerList:v2", readGetInfluencerList, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
+export const getInfluencerList = cached("analytics:getInfluencerList:v3", readGetInfluencerList, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
 export const getSignupSummary = cached("analytics:getSignupSummary", readGetSignupSummary, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
 export const getPartnerSummary = cached("analytics:getPartnerSummary", readGetPartnerSummary, { tags: ["clicks", "links"], ttl: CLICKS_TTL });
 export const getPartnerDailyClicks = cached("analytics:getPartnerDailyClicks", readGetPartnerDailyClicks, { tags: ["clicks", "links"], ttl: CLICKS_TTL });

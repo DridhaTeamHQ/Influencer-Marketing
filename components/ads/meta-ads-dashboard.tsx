@@ -9,8 +9,10 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
+import { CampaignFilter } from "@/components/ads/campaign-filter";
 import { CampaignRow } from "@/components/ads/campaign-row";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
+import { AdRow, GroupRow } from "@/components/ads/group-row";
 import { MetaAdsReports } from "@/components/ads/meta-ads-reports";
 import { SpendChart } from "@/components/ads/spend-chart";
 import { StatCard } from "@/components/analytics/stat-card";
@@ -41,6 +43,7 @@ import {
   loadMetaAds,
   type MetaAdsReportKey,
 } from "@/lib/ads/meta-ads";
+import { loadAdsByAdSet } from "@/lib/ads/best-ads";
 import { loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
 import { loadMetaAdSets, loadMetaCampaignInstalls, loadMetaInstallDays, loadMetaInstallSpend } from "@/lib/ads/overview";
 import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
@@ -156,13 +159,14 @@ export async function MetaAdsDashboard({
 
   // Only Meta's own numbers here. App-install campaigns vs the rest (Traffic...), by campaign
   // objective; each tab shows one kind and never adds the other to it.
-  const [metaInstallDays, installSpend, campaignInstalls, adSets, states] = await Promise.all([
+  const [metaInstallDays, installSpend, campaignInstalls, adSets, states, adsByAdSet] = await Promise.all([
     loadMetaInstallDays(range).catch(() => null),
     loadMetaInstallSpend(range).catch(() => null),
     loadMetaCampaignInstalls(range).catch(() => null),
     loadMetaAdSets(range).catch(() => null),
     // Active or paused right now, as Meta says.
     loadCampaignStates().then((s) => s.meta, () => null),
+    loadAdsByAdSet(range),
   ]);
   const clickIds = new Set(installSpend?.clickIds ?? []);
   const list = campaigns.filter((c) => clickIds.has(c.id) === (view === "clicks") && Boolean(c.spend || c.impressions || c.linkClicks));
@@ -385,11 +389,12 @@ export async function MetaAdsDashboard({
           <CardDescription>
             {loaded.campaignsPartial
               ? "Campaign coverage is incomplete for these dates. Showing available saved rows."
-              : `${view === "installs" ? "Install" : "Clicks"} campaigns that ran in these dates, most spent first.${list.some((c) => adSets?.[c.id]) ? " Click a campaign to see its ad sets." : ""}`}
+              : `${view === "installs" ? "Install" : "Clicks"} campaigns that ran in these dates, most spent first.${list.some((c) => adSets?.[c.id]) ? " Click a campaign to see its ad sets, and an ad set to see its ads." : ""}`}
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0">
           {list.length ? (
+            <CampaignFilter states={list.map((c) => states?.[c.id]?.active)}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -418,25 +423,33 @@ export async function MetaAdsDashboard({
                     <CampaignRow
                       key={c.id}
                       name={c.name}
+                      active={states?.[c.id]?.active}
                       groupCount={groups.length}
                       cells={<MetricCells state={states?.[c.id]} row={c} installs={inst} view={view} fmtMoney={fmtMoney} />}
                     >
                       {groups.map((g) => (
-                        <TableRow key={g.id} className="bg-muted/40 text-muted-foreground">
-                          <TableCell className="min-w-64 pl-12 whitespace-normal">
-                            <div className="border-l-2 border-primary/40 pl-3">
-                              <span className="block text-xs">Ad set</span>
-                              <span className="block text-foreground">{g.name}</span>
-                            </div>
-                          </TableCell>
-                          <MetricCells state={states?.[g.id]} row={g} installs={g.installs} view={view} fmtMoney={fmtMoney} />
-                        </TableRow>
+                        <GroupRow
+                          key={g.id}
+                          kind="Ad set"
+                          name={g.name}
+                          adCount={adsByAdSet.get(g.id)?.length}
+                          cells={<MetricCells state={states?.[g.id]} row={g} installs={g.installs} view={view} fmtMoney={fmtMoney} />}
+                        >
+                          {adsByAdSet.get(g.id)?.map((ad) => (
+                            <AdRow
+                              key={ad.id}
+                              name={ad.name}
+                              cells={<MetricCells state={states?.[ad.id]} row={ad} installs={ad.installs} view={view} fmtMoney={fmtMoney} />}
+                            />
+                          ))}
+                        </GroupRow>
                       ))}
                     </CampaignRow>
                   );
                 })}
               </TableBody>
             </Table>
+            </CampaignFilter>
           ) : (
             <p className="py-10 text-center text-sm text-muted-foreground">
               No {kindName} campaigns ran in these dates
@@ -498,7 +511,7 @@ export async function MetaAdsDashboard({
   );
 }
 
-/** The status and number cells of a campaign or ad set row. */
+/** The status and number cells of a campaign, ad set or ad row. */
 function MetricCells({
   state,
   row,

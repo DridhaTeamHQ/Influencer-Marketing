@@ -14,6 +14,7 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { DailyTable, cost, count, percent, spent } from "@/components/app-users/daily-table";
+import { GroupsView } from "@/components/app-users/groups-view";
 import { InstalledView, StoresSynced } from "@/components/app-users/installed-view";
 import { InstallsChart } from "@/components/app-users/installs-chart";
 import { SignupsChart } from "@/components/app-users/signups-chart";
@@ -87,6 +88,8 @@ async function AppUsersView({ searchParams }: Pick<PageProps<"/dridha/app-users"
       {tab === "installed" ? (
         // Nothing is known after today.
         <InstalledView range={range.to > today && range.from <= today ? parseStoreRange({ from: range.from, to: today }) : range} />
+      ) : tab === "groups" ? (
+        <GroupsView range={range} today={today} />
       ) : (
         <UsersView range={range} today={today} />
       )}

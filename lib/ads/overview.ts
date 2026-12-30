@@ -210,7 +210,7 @@ async function readMetaInstallSpend(range: StoreRange) {
 export const loadMetaInstallSpend = cached("ads-overview:metaInstallSpend:v3", readMetaInstallSpend, { tags: ["ads"], ttl: ADS_TTL });
 
 /** Meta's own install count on a day's account row: "App installs" in Ads Manager. */
-function metaInstalls(row: MetaAdsRow) {
+export function metaInstalls(row: MetaAdsRow) {
   const find = (type: string) => row.actions?.find((a) => a.action_type === type)?.value;
   return Number(find("omni_app_install") ?? find("mobile_app_install") ?? 0) || 0;
 }

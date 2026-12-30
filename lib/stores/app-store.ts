@@ -370,3 +370,19 @@ export async function syncAppStore() {
   const [salesDays, analyticsInstances] = await Promise.all([syncSales(), syncAnalytics()]);
   return { salesDays, analyticsInstances };
 }
+
+/** The newest written reviews, from every country. Who wrote them isn't kept. */
+export async function readAppStoreReviews(limit: number) {
+  const res = await appleFetch(`/v1/apps/${appId()}/customerReviews?sort=-createdDate&limit=${limit}`);
+  if (res.status === 404) return [];
+  const body = (await res.json()) as {
+    data?: { id: string; attributes: { rating: number; title: string | null; body: string | null; createdDate: string } }[];
+  };
+  return (body.data ?? []).map(({ id, attributes: a }) => ({
+    id,
+    stars: a.rating,
+    date: new Date(a.createdDate).toISOString(),
+    title: a.title,
+    text: a.body ?? "",
+  }));
+}

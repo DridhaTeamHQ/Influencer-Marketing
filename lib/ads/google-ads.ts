@@ -89,6 +89,18 @@ type Row = {
   conversionAction?: { resourceName?: string; type?: string };
   assetGroup?: { id?: string; name?: string; status?: string; primaryStatus?: string; primaryStatusReasons?: string[] };
   adGroup?: { id?: string; name?: string; status?: string; primaryStatus?: string; primaryStatusReasons?: string[] };
+  asset?: {
+    id?: string;
+    type?: string;
+    name?: string;
+    textAsset?: { text?: string };
+    youtubeVideoAsset?: { youtubeVideoId?: string; youtubeVideoTitle?: string };
+  };
+  adGroupAdAssetView?: {
+    fieldType?: string;
+    enabled?: boolean;
+    policySummary?: { approvalStatus?: string; policyTopicEntries?: { type?: string; topic?: string }[] };
+  };
   geoTargetConstant?: { id?: string; name?: string; canonicalName?: string };
   segments?: {
     date?: string;
@@ -484,6 +496,68 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
   };
 }
 
+/** One video, headline, description or image used in the ads, over the whole range. */
+export type GoogleCreative = {
+  key: string;
+  name: string;
+  /** e.g. "Video", "Headline". */
+  kind: string;
+  /** The video on YouTube. */
+  url: string | null;
+  /** From an App campaign: an install campaign. */
+  app: boolean;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  /** As in the Installs column of Google Ads (see INSTALLS). Assets shown together each count the install. */
+  installs: number;
+  /** Google's reason when it's in use but disapproved; null when it may run. */
+  disapproved: string | null;
+};
+
+/** "LOK_SABHA_ELECTION_ADS_IN_INDIA" → "Lok sabha election ads in India". */
+const plainWords = (value: string) =>
+  value.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()).replace(/\bindia\b/g, "India").replace(/\bus\b/g, "US");
+
+async function readGoogleCreatives(range: StoreRange): Promise<GoogleCreative[]> {
+  const rows = await search(
+    await accessToken(),
+    `SELECT campaign.id, campaign.advertising_channel_type, asset.id, asset.type, asset.name, asset.text_asset.text, asset.youtube_video_asset.youtube_video_id, asset.youtube_video_asset.youtube_video_title, ad_group_ad_asset_view.field_type, ad_group_ad_asset_view.enabled, ad_group_ad_asset_view.policy_summary, metrics.cost_micros, metrics.impressions, metrics.clicks, ${INSTALLS} FROM ad_group_ad_asset_view WHERE ${during(range.from, range.to)}`,
+  );
+  const out = new Map<string, GoogleCreative>();
+  for (const { campaign, asset, adGroupAdAssetView: use, metrics } of rows) {
+    if (!asset?.id) continue;
+    const field = use?.fieldType ?? asset.type ?? "";
+    const app = campaign?.advertisingChannelType === APP_CHANNEL;
+    // The same video can be in several ad groups: one row for it.
+    const key = `${asset.id}:${field}:${app}`;
+    const video = asset.youtubeVideoAsset;
+    const entry = out.get(key) ?? {
+      key,
+      name: asset.textAsset?.text || video?.youtubeVideoTitle || asset.name || "(no name)",
+      kind: field === "YOUTUBE_VIDEO" ? "Video" : plainWords(field || "Other"),
+      url: video?.youtubeVideoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(video.youtubeVideoId)}` : null,
+      app,
+      spend: 0,
+      impressions: 0,
+      clicks: 0,
+      installs: 0,
+      disapproved: null,
+    };
+    out.set(key, entry);
+    entry.spend += num(metrics?.costMicros) / 1_000_000;
+    entry.impressions += num(metrics?.impressions);
+    entry.clicks += num(metrics?.clicks);
+    entry.installs += num(metrics?.biddableAppInstallConversions);
+    if (use?.enabled !== false && use?.policySummary?.approvalStatus === "DISAPPROVED") {
+      const topics = use.policySummary.policyTopicEntries ?? [];
+      const topic = (topics.find((t) => t.type === "PROHIBITED") ?? topics[0])?.topic;
+      entry.disapproved = topic ? plainWords(topic) : "Google gives no reason";
+    }
+  }
+  return [...out.values()].sort((a, b) => b.installs - a.installs || b.spend - a.spend);
+}
+
 /** Rows of a `segments.date` query, by day. */
 function byDayOf(rows: Row[]) {
   const byDay = new Map<string, Row[]>();
@@ -504,6 +578,16 @@ const readLoadGoogleAds = async (range: StoreRange) =>
   snapshot(GOOGLE_ADS_PLATFORM, `google-ads:v12:${range.from}:${range.to}`, () => readGoogleAds(range), {
     freshFrom: await metaAdsSyncedAt().catch(() => null),
   });
+
+/** The videos and texts in the ads, saved and re-read like loadGoogleAds. */
+export const loadGoogleCreatives = cached(
+  "google-ads:creatives:v1",
+  async (range: StoreRange) =>
+    snapshot(GOOGLE_ADS_PLATFORM, `google-ads:creatives:v1:${range.from}:${range.to}`, () => readGoogleCreatives(range), {
+      freshFrom: await metaAdsSyncedAt().catch(() => null),
+    }),
+  { tags: ["ads"], ttl: ADS_TTL },
+);
 
 /**
  * The tracked link for Google ads that open a web link (Search, Display, Video): /r/google.
