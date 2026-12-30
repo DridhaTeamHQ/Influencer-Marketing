@@ -1,6 +1,6 @@
-import { metaAdsMissingEnv, metaAdsSyncedAt, syncMetaAds } from "@/lib/ads/meta-ads-sync";
+import { dailyAdsFetch } from "@/lib/ads/daily-fetch";
+import { metaAdsMissingEnv } from "@/lib/ads/meta-ads-sync";
 import { getAdsOverview, type AdsOverviewData, type PlatformKey, type PlatformSummary } from "@/lib/ads/overview";
-import { invalidate } from "@/lib/cache";
 import { timeAgo } from "@/lib/format";
 import { parseStoreRange, shiftStoreDay } from "@/lib/stores/range";
 import { indiaToday } from "@/lib/stores/shared";
@@ -13,24 +13,6 @@ const day = (date: string) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 const line = (label: string, value: string, hint?: string) => `${label}: *${value}*${hint ? ` (${hint})` : ""}`;
-
-/**
- * The day's one automatic "Fetch now", for Meta and Google: when the last Meta sync is from before
- * yesterday ended, today's daily sync runs here, and saved Google copies older than a Meta sync are read
- * again (lib/ads/google-ads.ts). The sync refuses a second daily run and no "Fetch now" press is used.
- * A failure only means older numbers.
- */
-async function fetchOnceADay(dayEnd: Date) {
-  try {
-    if (metaAdsMissingEnv().length) return;
-    const syncedAt = await metaAdsSyncedAt();
-    if (syncedAt && syncedAt >= dayEnd) return;
-    const { status } = await syncMetaAds("daily");
-    if (status !== "skipped") await invalidate("ads");
-  } catch (e) {
-    console.error("[whatsapp] the daily ads fetch failed:", e);
-  }
-}
 
 const short = (key: PlatformKey) => (key === "meta" ? "Meta" : "Google");
 
@@ -87,7 +69,10 @@ export async function buildAdsReport() {
   const today = indiaToday();
   const yesterday = shiftStoreDay(today, -1);
   const dayEnd = new Date(`${today}T00:00:00+05:30`);
-  await fetchOnceADay(dayEnd);
+  // First the day's fetch, then the report. Without a new fetch it goes out with the saved numbers.
+  if (!metaAdsMissingEnv().length) {
+    await dailyAdsFetch().catch((e: unknown) => console.error("[whatsapp] the daily ads fetch failed:", e));
+  }
 
   const allTime = parseStoreRange({ range: "all" }, today, { endLagDays: 1 });
   const [daily, overall] = await Promise.all(

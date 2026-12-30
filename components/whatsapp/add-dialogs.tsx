@@ -157,7 +157,7 @@ export function AddScheduleDialog() {
           <FieldGroup className="gap-4">
             <Choice name="frequency" label="How often" items={FREQUENCIES} defaultValue="DAILY" onValueChange={setFrequency} />
             {frequency === "WEEKLY" && <Choice name="weekday" label="Day" items={DAYS} defaultValue="1" />}
-            <Choice name="hour" label="Time (India)" items={HOURS} defaultValue="11" />
+            <Choice name="hour" label="Time (India)" items={HOURS} defaultValue="9" />
           </FieldGroup>
           <Footer pending={pending} label="Add schedule" />
         </form>
