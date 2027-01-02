@@ -1,3 +1,4 @@
+import { dailySnapshot } from "./snapshot";
 import { loadMetaRegistrationDays, type AdsOverviewData, type PhoneCounts, type PlatformKey } from "@/lib/ads/overview";
 import type { GrowthSummary } from "@/lib/dashboard/growth";
 import { adGridOf } from "@/lib/dashboard/platform-costs";
@@ -30,7 +31,7 @@ export type AdFunnel = {
 /** The sign-ups Meta credits to its install ads in these dates, per phone platform; null when it has no count for them. */
 export async function getMetaRegistered(range: StoreRange, today: string): Promise<PhoneCounts | null> {
   // Always all data: one cached copy for every range.
-  const all = await loadMetaRegistrationDays(parseStoreRange({}, today, ADS_RANGE_OPTIONS)).catch(() => []);
+  const all = await dailySnapshot(today, "registrations", () => loadMetaRegistrationDays(parseStoreRange({}, today, ADS_RANGE_OPTIONS))).catch(() => []);
   const days = all.filter(([date]) => date >= range.from && date <= range.to);
   const sum = (phone: keyof PhoneCounts) => days.reduce((s, [, n]) => s + n[phone], 0);
   return days.length ? { android: sum("android"), ios: sum("ios"), unknown: sum("unknown") } : null;

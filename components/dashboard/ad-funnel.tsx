@@ -1,3 +1,4 @@
+import { dailySnapshot } from "@/lib/dashboard/snapshot";
 import { cost, count, spent } from "@/components/app-users/daily-table";
 import { NoData, PanelHeader, PanelLoading } from "@/components/dashboard/parts";
 import { Section, SideTabs } from "@/components/dashboard/side-tabs";
@@ -59,11 +60,11 @@ export function AdFunnelLoading() {
 }
 
 /** From seeing an ad to using the app, for Meta or Google: the buttons beside it pick which. Steps nobody counts are left out. */
-export async function AdFunnelSection({ funnels, href, dates }: { funnels: Promise<AdFunnel[]>; href: string; dates: StoreRange }) {
+export async function AdFunnelSection({ funnels, href, dates, today }: { today: string; funnels: Promise<AdFunnel[]>; href: string; dates: StoreRange }) {
   const [list, play, apple] = await Promise.all([
     funnels,
-    getRetentionWindows("GOOGLE_PLAY", dates.to, 7),
-    getRetentionWindows("APP_STORE", dates.to, 7),
+    dailySnapshot(today, `retention:GOOGLE_PLAY:${dates.to}`, () => getRetentionWindows("GOOGLE_PLAY", dates.to, 7)),
+    dailySnapshot(today, `retention:APP_STORE:${dates.to}`, () => getRetentionWindows("APP_STORE", dates.to, 7)),
   ]);
   return (
     <Section label={LABEL}>

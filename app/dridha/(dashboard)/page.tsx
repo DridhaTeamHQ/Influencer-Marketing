@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { after, connection } from "next/server";
+import { connection } from "next/server";
 import { UsersIcon } from "lucide-react";
 import { channelLabel } from "@/components/ads/format";
 import { AdFunnelLoading, AdFunnelSection } from "@/components/dashboard/ad-funnel";
@@ -19,8 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getAdsOverview } from "@/lib/ads/overview";
-import { catchUpDailyAds } from "@/lib/ads/daily-fetch";
-import { syncAppUsersIfStale } from "@/lib/app-users/sync";
+import { dailySnapshot } from "@/lib/dashboard/snapshot";
+import { dashboardDay } from "@/lib/dashboard/report-day";
 import { getAdFunnels, getMetaRegistered } from "@/lib/dashboard/ad-funnel";
 import { getGrowthSummary } from "@/lib/dashboard/growth";
 import { getLinksSummary } from "@/lib/dashboard/links";
@@ -30,9 +30,8 @@ import { routes } from "@/lib/routes";
 import { getCurrentUser } from "@/lib/session";
 import { getSocialOverview } from "@/lib/social/overview";
 import { ADS_RANGE_OPTIONS, parseStoreRange } from "@/lib/stores/range";
-import { indiaToday } from "@/lib/stores/shared";
 
-const DESCRIPTION = "What the ads cost, and the installs and app users they brought.";
+const DESCRIPTION = "Updated daily at 11:30 AM IST. Store reports may arrive later.";
 const SOCIAL_DESCRIPTION = "Pick a result to see what’s behind it.";
 /** The dates need more room than most headers' buttons, so they only go beside the title on a wide screen. */
 const HEADER_CLASS = "sm:flex-col sm:items-start lg:flex-row lg:items-end";
@@ -57,7 +56,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
 
   // All time unless dates were picked, like on the App Users page. An old link such as ?range=30d
   // counts as picking those days. Days to come have no numbers yet, so dates stop at today.
-  const today = indiaToday();
+  const today = dashboardDay();
   const asked = parseStoreRange(await searchParams, today, { defaultKey: "all", endLagDays: 0 });
   const allTime = asked.key === "all";
   const upToToday = (day: string) => (day < today ? day : today);
@@ -70,18 +69,16 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
   // All time is the Ads Overview's own "All data". Read after `growth`, which reads the ads too: then
   // Google and Meta are asked once, not twice at the same time.
   const adDates = allTime ? parseStoreRange({}, today, ADS_RANGE_OPTIONS) : dates;
-  const ads = growth && growth.catch(() => null).then(() => getAdsOverview(adDates, channelLabel, { withGroups: true }));
+  const ads = growth && growth.catch(() => null).then(() => dailySnapshot(today, `ads:${adDates.from}:${adDates.to}`, () => getAdsOverview(adDates, channelLabel, { withGroups: true })));
   const metaRegistered = growth && getMetaRegistered(adDates, today);
   const funnels = growth && ads && metaRegistered && getAdFunnels(growth, ads, metaRegistered);
   // Social numbers come in a day late: the same dates as the Social page, so both share one copy.
   // Only for logins without the numbers above, who would have an empty Dashboard otherwise.
-  const social = showGrowth ? null : getSocialOverview(allTime ? parseStoreRange({ range: "all" }) : dates);
-  const links = showGrowth ? null : getLinksSummary(dates);
+  const social = showGrowth ? null : dailySnapshot(today, `social:${dates.from}:${dates.to}`, () => getSocialOverview(allTime ? parseStoreRange({ range: "all" }, today) : dates));
+  const links = showGrowth ? null : dailySnapshot(today, `links:${dates.from}:${dates.to}`, () => getLinksSummary(dates));
   // Awaited further down the tree: a failure before then must not count as unhandled.
   for (const source of [growth, ads, metaRegistered, funnels, social, links]) source?.catch(() => {});
-  // Reads new sign-ups after this response, so the next visit has them.
-  if (showGrowth) after(() => syncAppUsersIfStale());
-  if (showGrowth && asked.key !== "custom") after(catchUpDailyAds);
+
 
   if ((await prisma.influencer.count()) === 0) {
     return (
@@ -109,7 +106,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
 
   return (
     <>
-      {showGrowth && asked.key !== "custom" && <DashboardAutoRefresh today={today} />}
+      <DashboardAutoRefresh today={today} />
       <PageHeader
         title="Dashboard"
         description={
@@ -144,13 +141,13 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
 
       {funnels && (
         <Suspense fallback={<AdFunnelLoading />}>
-          <AdFunnelSection funnels={funnels} dates={dates} href={`${routes.ads}?platform=overview&${query}`} />
+          <AdFunnelSection today={today} funnels={funnels} dates={dates} href={`${routes.ads}?platform=overview&${query}`} />
         </Suspense>
       )}
 
       {ads && (
         <Suspense fallback={<Skeleton className="h-96 rounded-xl" />}>
-          <CampaignsSection ads={ads} range={adDates} />
+          <CampaignsSection today={today} ads={ads} range={adDates} />
         </Suspense>
       )}
 

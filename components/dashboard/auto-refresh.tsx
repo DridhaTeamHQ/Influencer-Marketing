@@ -2,31 +2,24 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-
-const INTERVAL = 15 * 60_000;
-const indiaDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+import { DAY_MS, reportStart } from "@/lib/dashboard/report-day";
 
 export function DashboardAutoRefresh({ today }: { today: string }) {
   const router = useRouter();
 
   useEffect(() => {
-    let lastDay = today;
-    let lastRefresh = Date.now();
-    const check = () => {
-      if (document.hidden || !navigator.onLine) return;
-      const now = Date.now();
-      const day = indiaDate.format(now);
-      if (day === lastDay && now - lastRefresh < INTERVAL) return;
-      lastDay = day;
-      lastRefresh = now;
+    const next = reportStart(today) + DAY_MS;
+    let refreshed = false;
+    function check() {
+      if (refreshed || document.hidden || !navigator.onLine || Date.now() < next) return;
+      refreshed = true;
       router.refresh();
-    };
-    check();
-    const timer = window.setInterval(check, 60_000);
+    }
+    const timer = window.setTimeout(check, Math.max(0, next - Date.now()));
     document.addEventListener("visibilitychange", check);
     window.addEventListener("online", check);
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("online", check);
     };

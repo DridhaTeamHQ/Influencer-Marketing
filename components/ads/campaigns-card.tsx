@@ -1,3 +1,5 @@
+import { ExternalLinkIcon } from "lucide-react";
+import type { GoogleAppAd } from "@/lib/ads/google-ads";
 import { CampaignFilter } from "@/components/ads/campaign-filter";
 import type { CampaignKind } from "@/components/ads/campaign-kind-tabs";
 import { CampaignRow } from "@/components/ads/campaign-row";
@@ -8,7 +10,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { loadAdsByAdSet } from "@/lib/ads/best-ads";
 import type { CampaignStates } from "@/lib/ads/campaign-status";
-import type { AdsOverviewData, OverviewCampaign, PlatformKey, PlatformSummary } from "@/lib/ads/overview";
+import type { AdsOverviewData, OverviewCampaign, PlatformSummary } from "@/lib/ads/overview";
 import { formatNumber } from "@/lib/format";
 
 /** The campaigns of one kind that did something in these dates: Google lists paused ones with zeros. */
@@ -19,24 +21,25 @@ export function campaignsOf(o: AdsOverviewData, view: CampaignKind) {
 
 /**
  * Every campaign of one kind with its numbers, on the Ads Overview and the Dashboard. A campaign opens
- * to the groups inside it, and a Meta ad set to its ads.
+ * to its groups and their ads.
  */
 export function CampaignsCard({
   o,
   view,
   states,
   metaAds,
+  googleAds,
 }: {
   /** Read with its groups (`withGroups`). */
   o: AdsOverviewData;
   view: CampaignKind;
   states: CampaignStates;
+  googleAds: GoogleAppAd[] | null;
   metaAds: Awaited<ReturnType<typeof loadAdsByAdSet>>;
 }) {
   const { included } = o;
   const campaigns = campaignsOf(o, view);
-  /** The ads inside a group: only Meta's ad sets have them, Google mixes videos and texts itself. */
-  const adsOf = (platform: PlatformKey, groupId: string) => (platform === "meta" ? (metaAds.get(groupId) ?? []) : []);
+  const byGroup = Map.groupBy(googleAds ?? [], (ad) => ad.groupId);
   return (
     <Card>
       <CardHeader>
@@ -48,7 +51,8 @@ export function CampaignsCard({
           {view === "installs"
             ? "Every install campaign that ran in these dates, most spent first. Installs are each platform’s own count; CPI is spend ÷ installs."
             : "Every clicks campaign that ran in these dates, most spent first. CPC is spend ÷ clicks."}
-          {campaigns.some((c) => c.groups.length) ? " Click a campaign to see the groups inside it, and a Meta ad set to see its ads." : ""}
+          {campaigns.some((c) => c.groups.length) ? " Open a campaign, then an ad group or ad set to see its ads." : ""}
+          {googleAds === null && campaigns.some((c) => c.platform === "google") && " Google ad details are temporarily unavailable."}
           {included.some((p) => p.campaignsPartial) ? " Meta’s campaign numbers don’t cover every day yet." : ""}
         </CardDescription>
         <CardAction className="space-y-0.5 text-right text-sm">
@@ -100,35 +104,40 @@ export function CampaignsCard({
                     </>
                   }
                 >
-                  {c.groups.map((g) => (
-                    <GroupRow
-                      key={g.id}
-                      kind={titleCase(g.kind)}
-                      name={g.name}
-                      adCount={adsOf(c.platform, g.id).length}
-                      badge={<CampaignStateBadge state={g.state} />}
-                      cells={
-                        <>
-                          <TableCell />
-                          <MetricCells row={g} view={view} />
-                        </>
-                      }
-                    >
-                      {adsOf(c.platform, g.id).map((ad) => (
-                        <AdRow
-                          key={ad.id}
-                          name={ad.name}
-                          badge={<CampaignStateBadge state={states.meta?.[ad.id]} />}
-                          cells={
-                            <>
-                              <TableCell />
-                              <MetricCells row={{ ...ad, clicks: ad.linkClicks }} view={view} />
-                            </>
-                          }
-                        />
-                      ))}
-                    </GroupRow>
-                  ))}
+                  {c.groups.map((g) => {
+                    const meta = c.platform === "meta" ? metaAds.get(g.id) ?? [] : [];
+                    const google = c.platform === "google" && g.kind === "ad group" ? byGroup.get(g.id) ?? [] : [];
+                    return (
+                      <GroupRow
+                        key={g.id}
+                        kind={titleCase(g.kind)}
+                        name={g.name}
+                        adCount={meta.length + google.length}
+                        badge={<CampaignStateBadge state={g.state} />}
+                        cells={
+                          <>
+                            <TableCell />
+                            <MetricCells row={g} view={view} />
+                          </>
+                        }
+                      >
+                        {google.map((ad) => <GoogleAdRow key={ad.id} ad={ad} />)}
+                        {meta.map((ad) => (
+                          <AdRow
+                            key={ad.id}
+                            name={ad.name}
+                            badge={<CampaignStateBadge state={states.meta?.[ad.id]} />}
+                            cells={
+                              <>
+                                <TableCell />
+                                <MetricCells row={{ ...ad, clicks: ad.linkClicks }} view={view} />
+                              </>
+                            }
+                          />
+                        ))}
+                      </GroupRow>
+                    );
+                  })}
                 </CampaignRow>
               ))}
             </TableBody>
@@ -141,6 +150,35 @@ export function CampaignsCard({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function GoogleAdRow({ ad }: { ad: GoogleAppAd }) {
+  return (
+    <TableRow>
+      <TableCell colSpan={8} className="py-3 pr-6 pl-20 whitespace-normal">
+        <div className="space-y-2 border-l-2 pl-3">
+          <p className="text-xs text-muted-foreground">
+            Google ad ID {ad.id}{!ad.name && ad.headline && " · Most shown headline"}
+          </p>
+          {(ad.name || ad.headline) && <p className="font-medium">{ad.name || ad.headline}</p>}
+          {ad.media.length ? (
+            <ul className="space-y-1.5">
+              {ad.media.map(({ id, kind, title, url }) => (
+                <li key={id} className="flex items-baseline gap-2">
+                  <span className="w-10 shrink-0 text-xs text-muted-foreground">{kind}</span>
+                  {url ? (
+                    <a href={url} target="_blank" rel="noopener noreferrer" className="break-words underline underline-offset-4 hover:text-primary">
+                      {title} <ExternalLinkIcon aria-hidden className="inline size-3.5" />
+                    </a>
+                  ) : <span>{title} · Preview unavailable</span>}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-xs text-muted-foreground">Google reported no videos or images for these dates.</p>}
+        </div>
+      </TableCell>
+    </TableRow>
   );
 }
 

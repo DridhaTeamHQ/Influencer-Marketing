@@ -1,3 +1,4 @@
+import { loadGoogleAppAds } from "@/lib/ads/google-ads";
 import { connection } from "next/server";
 import {
   DownloadIcon,
@@ -65,13 +66,14 @@ const kindSpend = (day: { spend: number; installSpend: number | null } | undefin
 
 export async function AdsOverview({ range, view }: { range: StoreRange; view: CampaignKind }) {
   await connection();
-  const [o, allowance, appInstalls, states, metaAds] = await Promise.all([
+  const [o, allowance, appInstalls, states, metaAds, googleAds] = await Promise.all([
     getAdsOverview(range, channelLabel, { withGroups: true }),
     allAdsFetchAllowance(),
     // New accounts in the app (App Users page), shown beside the ad platforms' install counts, never added to them.
     getAppInstallsByDay(range.from, range.to),
     loadCampaignStates(),
     loadAdsByAdSet(range),
+    view === "installs" ? loadGoogleAppAds(range).catch(() => null) : [],
   ]);
   const { included } = o;
   const notes = platformNotes(o.platforms, range);
@@ -160,7 +162,7 @@ export async function AdsOverview({ range, view }: { range: StoreRange; view: Ca
         </CardContent>
       </Card>
 
-      <CampaignsCard o={o} view={view} states={states} metaAds={metaAds} />
+      <CampaignsCard o={o} view={view} states={states} metaAds={metaAds} googleAds={googleAds} />
 
       <Card>
         <CardHeader>

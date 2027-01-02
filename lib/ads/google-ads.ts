@@ -89,7 +89,9 @@ type Row = {
   conversionAction?: { resourceName?: string; type?: string };
   assetGroup?: { id?: string; name?: string; status?: string; primaryStatus?: string; primaryStatusReasons?: string[] };
   adGroup?: { id?: string; name?: string; status?: string; primaryStatus?: string; primaryStatusReasons?: string[] };
+  adGroupAd?: { ad?: { id?: string; name?: string } };
   asset?: {
+    imageAsset?: { fullSize?: { url?: string } };
     id?: string;
     type?: string;
     name?: string;
@@ -496,7 +498,54 @@ async function readGoogleAds(range: StoreRange): Promise<GoogleAdsReport> {
   };
 }
 
-/** One video, headline, description or image used in the ads, over the whole range. */
+/** An App ad with the videos and images shown during the selected dates. */
+export type GoogleAppAd = {
+  id: string;
+  groupId: string;
+  name: string | null;
+  headline: string | null;
+  media: { id: string; kind: "Video" | "Image"; title: string; url: string | null }[];
+};
+
+// Keep asset associations separate from the performance totals. One impression can use several assets.
+async function readAppAds(range: StoreRange) {
+  const rows = await search(await accessToken(), `SELECT ad_group.id, ad_group_ad.ad.id, ad_group_ad.ad.name,
+    asset.id, asset.name, asset.type, asset.image_asset.full_size.url, asset.youtube_video_asset.youtube_video_id,
+    asset.youtube_video_asset.youtube_video_title, asset.text_asset.text, ad_group_ad_asset_view.field_type, metrics.impressions
+    FROM ad_group_ad_asset_view WHERE campaign.advertising_channel_type = '${APP_CHANNEL}'
+    AND ${during(range.from, range.to)} AND metrics.impressions > 0`);
+  const ads = new Map<string, GoogleAppAd>();
+  // For unnamed ads, use the most frequently shown headline as a description.
+  rows.sort((a, b) => num(b.metrics?.impressions) - num(a.metrics?.impressions));
+  for (const { adGroup, adGroupAd, asset, adGroupAdAssetView } of rows) {
+    const groupId = adGroup?.id;
+    const id = adGroupAd?.ad?.id;
+    if (!groupId || !id || !asset?.id) continue;
+    const key = `${groupId}:${id}`;
+    const ad: GoogleAppAd = ads.get(key) ?? { id, groupId, name: adGroupAd?.ad?.name?.trim() || null, headline: null, media: [] };
+    ads.set(key, ad);
+    if (adGroupAdAssetView?.fieldType === "HEADLINE") ad.headline ??= asset.textAsset?.text?.trim() || null;
+    if (asset.type !== "YOUTUBE_VIDEO" && asset.type !== "IMAGE") continue;
+    if (ad.media.some((item) => item.id === asset.id)) continue;
+    const video = asset.youtubeVideoAsset;
+    const image = asset.imageAsset?.fullSize?.url;
+    const kind = asset.type === "IMAGE" ? "Image" : "Video";
+    const url = video?.youtubeVideoId
+      ? `https://www.youtube.com/watch?v=${encodeURIComponent(video.youtubeVideoId)}`
+      : image?.startsWith("https://") ? image : null;
+    ad.media.push({ id: asset.id, kind, title: video?.youtubeVideoTitle || asset.name || `${kind} ${asset.id}`, url });
+  }
+  return [...ads.values()];
+}
+
+export async function loadGoogleAppAds(range: StoreRange) {
+  if (googleAdsMissingEnv().length) return [];
+  const result = await snapshot(GOOGLE_ADS_PLATFORM, `google-ads:app-ads:v1:${range.from}:${range.to}`, () => readAppAds(range), {
+    freshFrom: await metaAdsSyncedAt().catch(() => null),
+  });
+  return result.data;
+}
+
 export type GoogleCreative = {
   key: string;
   name: string;

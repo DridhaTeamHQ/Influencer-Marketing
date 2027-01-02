@@ -34,7 +34,7 @@ const TAG_LIST_TTL = 7 * 24 * 60 * 60;
 const MAX_BYTES = 900_000;
 
 // JSON loses Dates, Maps, Sets and BigInts; tag them so they come back as they were.
-function encode(value: unknown) {
+export function encode(value: unknown) {
   return JSON.stringify(value, function (this: Record<string, unknown>, key, encoded: unknown) {
     const raw = this[key];
     if (raw instanceof Date) return { $date: raw.getTime() };
@@ -45,7 +45,7 @@ function encode(value: unknown) {
   });
 }
 
-function decode<T>(text: string): T {
+export function decode<T>(text: string): T {
   return JSON.parse(text, (_key, value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;
     const keys = Object.keys(value);

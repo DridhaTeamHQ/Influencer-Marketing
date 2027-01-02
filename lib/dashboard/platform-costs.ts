@@ -1,3 +1,4 @@
+import { dailySnapshot } from "./snapshot";
 import { loadMetaInstallPhoneDays, type PhoneCounts, type PhonePlatform } from "@/lib/ads/overview";
 import type { ComparisonDay } from "@/lib/app-users/comparison";
 import { ADS_RANGE_OPTIONS, parseStoreRange } from "@/lib/stores/range";
@@ -55,7 +56,7 @@ function sumsOf(entries: Entry[]): Sums {
 /** `days`: the days to add up, from getInstallsComparison. */
 export async function getPlatformCosts(days: ComparisonDay[], today: string): Promise<PlatformCost[]> {
   // Always all data, like the comparison itself: one cached copy for every range.
-  const meta = new Map((await loadMetaInstallPhoneDays(parseStoreRange({}, today, ADS_RANGE_OPTIONS))).map((d) => [d.date, d.phones]));
+  const meta = new Map((await dailySnapshot(today, "phones", () => loadMetaInstallPhoneDays(parseStoreRange({}, today, ADS_RANGE_OPTIONS)))).map((d) => [d.date, d.phones]));
   const entries = days.flatMap((d): Entry[] => [
     ...(d.googleSpend ? [{ date: d.date, phone: "android" as const, network: "google" as const, spend: d.googleSpend, installs: d.google }] : []),
     // Left out of the totals too when Meta has no number for the day.

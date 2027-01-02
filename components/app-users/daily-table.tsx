@@ -1,5 +1,6 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CostInfo } from "@/components/app-users/cost-info";
+import { NotesInfo } from "@/components/stores/accuracy-badge";
 import type { ComparisonTotals, InstallsComparison } from "@/lib/app-users/comparison";
 
 export const shortDate = (day: string, withYear: boolean) =>
@@ -58,6 +59,43 @@ export function DailyTable({
   through?: InstallsComparison["through"];
 }) {
   const showUnknown = Boolean(totals.unknown);
+  const compared = through || same?.days === days.length ? same : null;
+  const rateNotes = ["Sign-ups ÷ store downloads × 100"];
+  if (compared) {
+    const { from, to } = compared;
+    const before = days.findLast((d) => d.date < from);
+    const after = days.find((d) => d.date > to);
+    const start = before?.users === null
+      ? "Our first recorded sign-up was on this day."
+      : before ? "This is the first day with enough data to compare." : "The selected data starts here.";
+    const end = through?.play === to
+      ? "This is the latest Google Play report."
+      : through?.apple === to
+        ? "This is the latest App Store report."
+        : through?.users === to
+          ? "This is the latest day with sign-up data."
+          : after ? "Later reports are incomplete." : "The selected data ends here.";
+    const date = (day: string) => new Date(day).toLocaleDateString("en-GB", {
+      day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+    });
+    rateNotes.push(`From ${date(from)} — ${start}`, `To ${date(to)} — ${end}`);
+    const { users, downloads } = compared.totals;
+    if (downloads && users !== null) {
+      const rate = (users / downloads) * 100;
+      const skipped = compared.days < days.length;
+      rateNotes.push(
+        `About ${Math.round(rate)} sign-ups per 100 downloads.`,
+        ...(skipped ? [`Table total: ${count(totals.users)} sign-ups and ${count(totals.downloads)} downloads.`] : []),
+        `For the ${compared.days} ${compared.days === 1 ? "day" : "days"} we could compare, we counted ${count(users)} sign-ups and ${count(downloads)} downloads.`,
+        `${count(users)} ÷ ${count(downloads)} × 100 = ${rate.toFixed(2)}% ≈ ${percent(users, downloads)}`,
+      );
+      if (skipped) rateNotes.push("If a report is missing, we leave out both sign-ups and downloads for that day.");
+    } else if (downloads === 0) {
+      rateNotes.push("There were no downloads to compare with sign-ups.");
+    }
+  } else {
+    rateNotes.push("We need reports for the same days to calculate the total.");
+  }
   // The page's heading has the year; the rows only need it when there are two.
   const withYear = days[0]?.date.slice(0, 4) !== days.at(-1)?.date.slice(0, 4);
   return (
@@ -84,7 +122,12 @@ export function DailyTable({
             <TableHead>iOS</TableHead>
             {showUnknown && <TableHead>Unknown</TableHead>}
             <TableHead>Total</TableHead>
-            <TableHead title="App users as a share of store downloads">% of downloads</TableHead>
+            <TableHead>
+              <span className="inline-flex items-center gap-1">
+                % of downloads
+                <NotesInfo label="How we calculate the percentage of downloads" notes={rateNotes} />
+              </span>
+            </TableHead>
             {showReferred && <TableHead className={EDGE}>With</TableHead>}
             <TableHead className={showReferred ? "" : EDGE}>Without</TableHead>
             <TableHead className={EDGE}>Spend</TableHead>

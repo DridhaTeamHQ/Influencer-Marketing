@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { readInsights, writeInsights } from "@/lib/dashboard/insights";
 import { routes } from "@/lib/routes";
 import { requireSection } from "@/lib/session";
-import { errorMessage, indiaToday } from "@/lib/stores/shared";
+import { dashboardDay } from "./report-day";
+import { errorMessage } from "@/lib/stores/shared";
 
 /** Each press is a paid call to OpenAI, and the numbers don't change faster than this. */
 const MIN_AGE = 5 * 60_000;
@@ -20,7 +21,7 @@ export async function refreshInsights() {
     if (!saved.error && saved.writtenAt && Date.now() - saved.writtenAt.getTime() < MIN_AGE) {
       return { ok: false as const, error: "These were written less than 5 minutes ago." };
     }
-    const { error } = await writeInsights(indiaToday());
+    const { error } = await writeInsights(dashboardDay());
     revalidatePath(routes.dashboard);
     return error ? { ok: false as const, error } : { ok: true as const };
   } catch (e) {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { after, connection } from "next/server";
-import { SparklesIcon } from "lucide-react";
+import { ChartNoAxesColumnIcon } from "lucide-react";
 import { RefreshInsightsButton } from "@/components/dashboard/refresh-insights-button";
 import { NotesInfo } from "@/components/stores/accuracy-badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -42,20 +42,19 @@ export async function DashboardInsights({ today }: { today: string }) {
     { label: "Do now", text: insights.doNow },
     { label: "Then", text: insights.next },
     { label: "Going well", text: insights.goingWell },
-  ].filter((p) => p.text);
-
+  ];
   return (
     <Box>
       <div className="flex items-start justify-between gap-3">
         <h2 className="flex items-start gap-2 font-heading text-base leading-snug font-medium">
-          <SparklesIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+          <ChartNoAxesColumnIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
           <span>
-            {insights.headline}{" "}
+            Growth summary{" "}
             <NotesInfo
               label="About these insights"
               notes={[
-                `They cover ${dayOnly(insights.from)} – ${dayOnly(insights.to)}, compared with the 14 days before, whatever dates are picked: the newest days that both stores, the ads and the app have numbers for.`,
-                `Written by AI${writtenAt ? ` ${timeAgo(writtenAt)}` : ""}, once a day after the morning update. The numbers are ours; the AI only puts them in words.`,
+                "This summary uses the latest available 14 days, even when you change the dashboard dates.",
+                `AI summarises the figures after the morning update.${writtenAt ? ` Last updated ${timeAgo(writtenAt)}.` : ""}`,
               ]}
             />
           </span>
@@ -64,11 +63,14 @@ export async function DashboardInsights({ today }: { today: string }) {
           <RefreshInsightsButton />
         </div>
       </div>
-      <dl className="mt-3 space-y-2">
-        {points.map((p) => (
-          <div key={p.label} className="sm:grid sm:grid-cols-[6rem_1fr] sm:gap-x-3">
-            <dt className="font-medium">{p.label}</dt>
-            <dd className="text-muted-foreground">{p.text}</dd>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {dayOnly(insights.from)} – {dayOnly(insights.to)} · Compared with the previous 14 days
+      </p>
+      <dl className="mt-4 space-y-3 border-t pt-4">
+        {points.map(({ label, text }) => (
+          <div key={label} className="grid gap-1 sm:grid-cols-[6rem_1fr] sm:gap-3">
+            <dt className="font-medium">{label}</dt>
+            <dd className="text-muted-foreground">{text}</dd>
           </div>
         ))}
       </dl>

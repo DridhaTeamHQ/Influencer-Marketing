@@ -71,12 +71,6 @@ export async function AdSpendSection({
             content: (
               <>
                 <MetricTable grid={m.key === "costPerUser" ? withAllUsers(grid) : grid} metric={m} />
-                {(m.key === "costPerInstall" || m.key === "installs") &&
-                  unseen.map((n) => (
-                    <p key={`${n.key} ${n.phone}`} className="mt-3 text-xs text-muted-foreground">
-                      {n.label} recorded 0 installs for its {n.phone} ads, which cost {spent(n.spend)}. That spend still counts in the totals’ cost per install.
-                    </p>
-                  ))}
                 {m.key === "costPerUser" && (
                   <div className="mt-3 space-y-1 text-xs text-muted-foreground">
                     {Boolean(meta.spend) && meta.registered !== null && <p>Meta: the {count(meta.registered)} registered users Meta itself credits to its ads.</p>}
@@ -95,6 +89,12 @@ export async function AdSpendSection({
             ),
           }))}
         >
+          <InstallSummary trend={summary.installTrend} />
+          {unseen.map((n) => (
+            <p key={`${n.key} ${n.phone}`} className="mt-2 text-xs text-muted-foreground">
+              {n.label} reported no {n.phone} installs. The {spent(n.spend)} spent still counts towards the overall cost per install.
+            </p>
+          ))}
           {missing.map((p) => (
             <p key={p.key} className="mt-3 text-muted-foreground">
               {p.label}: {p.reason}
@@ -105,6 +105,58 @@ export async function AdSpendSection({
         <NoData>{total ? "The split by platform couldn’t be read. Try again in a moment." : "No ads to show for these dates"}</NoData>
       )}
     </Section>
+  );
+}
+
+type Trend = NonNullable<GrowthSummary["installTrend"]>;
+
+function headline({ google, meta }: Trend) {
+  const g = google.rate;
+  const m = meta.rate;
+  if (g === null || m === null) {
+    if (google.now > google.before && meta.now > meta.before) return "Installs grew on both platforms.";
+    if (google.now > google.before) return "Google installs grew.";
+    if (meta.now > meta.before) return "Meta installs grew.";
+    return "Neither platform gained installs.";
+  }
+  if (g > 0 && m > 0) {
+    if (g === m) return "Installs grew at the same rate on both platforms.";
+    return `${g > m ? "Google" : "Meta"} installs grew faster.`;
+  }
+  if (g > 0) return "Google installs grew.";
+  if (m > 0) return "Meta installs grew.";
+  if (g < 0 && m < 0) return "Installs fell on both platforms.";
+  return "Neither platform gained installs.";
+}
+
+const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const period = ([from, to]: string[]) => shortDate.formatRange(new Date(from), new Date(to));
+
+function InstallSummary({ trend }: { trend: GrowthSummary["installTrend"] }) {
+  if (!trend) {
+    return <p className="mt-3 text-sm text-muted-foreground">We need two full periods of Google and Meta reports to compare install growth.</p>;
+  }
+  return (
+    <div className="mt-4 space-y-1.5">
+      <p className="font-medium">{headline(trend)}</p>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 tabular-nums">
+        {(["google", "meta"] as const).map((key) => {
+          const { before, now, rate } = trend[key];
+          return (
+            <p key={key}>
+              {key === "google" ? "Google" : "Meta"}{" "}
+              <span className="text-muted-foreground">{count(before)} → </span>{count(now)}
+              {rate !== null && (
+                <span className={cn("ml-2 font-medium", rate > 0 && "text-emerald-700 dark:text-emerald-400", rate < 0 && "text-red-700 dark:text-red-400")}>
+                  {rate > 0 ? "+" : ""}{rate}%
+                </span>
+              )}
+            </p>
+          );
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">{period(trend.previous)} → {period(trend.current)} · Reported installs</p>
+    </div>
   );
 }
 
