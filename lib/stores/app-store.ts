@@ -3,6 +3,7 @@ import { gunzipSync } from "node:zlib";
 import { prisma } from "@/lib/prisma";
 import {
   APPLE_REFERRER_REPORTS,
+  RETENTION_REPORTS,
   b64url,
   daysAgo,
   dbDate,
@@ -313,6 +314,43 @@ async function syncReferrers(active: ReportRequest[]) {
   return copied;
 }
 
+type SessionInstance = { id: string; attributes: { processingDate: string } };
+
+/** Apple reissues recent dates. Replace each day with its latest breakdown, including reported days with no matches. */
+async function syncRetention(instances: SessionInstance[]) {
+  // Reprocess older Day 7-only instances once to backfill Day 15.
+  const key = (id: string) => `${STORE}:day7-15:${id}`;
+  const done = new Set((await prisma.storeSync.findMany({
+    where: { key: { in: instances.map((i) => key(i.id)) } }, select: { key: true },
+  })).map((s) => s.key));
+  const pending = uniqueById(instances).filter((i) => !done.has(key(i.id)))
+    .sort((a, b) => a.attributes.processingDate.localeCompare(b.attributes.processingDate));
+  if (!pending.length) return 0;
+  const batches = await mapLimit(pending, 4, async ({ id }) => {
+    const days = new Map<string, { 7: number; 15: number }>();
+    for (const row of await instanceRows(id)) {
+      const day = reportDay(row.Date);
+      if (!day) continue;
+      const download = reportDay(row["App Download Date"]);
+      const age = download && (Date.parse(day) - Date.parse(download)) / 86_400_000;
+      const counts = days.get(day) ?? { 7: 0, 15: 0 };
+      if (age === 7 || age === 15) counts[age] += Number(row["Unique Devices"]);
+      days.set(day, counts);
+    }
+    return [...days];
+  });
+  const days = [...new Map(batches.flat())];
+  const data = days.flatMap(([day, counts]) => ([7, 15] as const).map((age) => ({
+    store: STORE, report: RETENTION_REPORTS[age], split: "TOTAL" as const, date: dbDate(day), uniqueUsers: counts[age],
+  })));
+  await prisma.$transaction([
+    prisma.storeStat.deleteMany({ where: { store: STORE, report: { in: Object.values(RETENTION_REPORTS) }, date: { in: days.map(([day]) => dbDate(day)) } } }),
+    prisma.storeStat.createMany({ data, skipDuplicates: true }),
+    prisma.storeSync.createMany({ data: pending.map((i) => ({ key: key(i.id) })), skipDuplicates: true }),
+  ]);
+  return pending.length;
+}
+
 /** Makes sure Apple produces Analytics reports, then copies every daily instance we haven't copied yet. */
 async function syncAnalytics() {
   const requests = await allPages<ReportRequest>(`/v1/apps/${appId()}/analyticsReportRequests`);
@@ -337,10 +375,15 @@ async function syncAnalytics() {
 
   // Snapshot first, so the ongoing request's newer files win for days both cover.
   const instances: { id: string }[] = [];
+  const sessions: SessionInstance[] = [];
   for (const request of active) {
     const reports = await allPages<{ id: string; attributes: { name: string } }>(
       `/v1/analyticsReportRequests/${request.id}/reports?filter[category]=APP_USAGE`,
     );
+    const sessionReport = reports.find((r) => r.attributes.name === "App Sessions Standard");
+    if (sessionReport) {
+      sessions.push(...await allPages<SessionInstance>(`/v1/analyticsReports/${sessionReport.id}/instances?filter[granularity]=DAILY&limit=200`));
+    }
     const report = reports.find((r) => r.attributes.name === DELETIONS_REPORT);
     if (!report) continue;
     instances.push(
@@ -362,7 +405,7 @@ async function syncAnalytics() {
     ]);
     await markCopied(key(instance.id));
   }
-  return todo.length + (await syncReferrers(active));
+  return todo.length + (await syncReferrers(active)) + (await syncRetention(sessions));
 }
 
 /** Copies new Sales and Analytics reports. Throws on failure. */

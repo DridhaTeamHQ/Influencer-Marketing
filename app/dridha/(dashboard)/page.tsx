@@ -5,6 +5,7 @@ import { UsersIcon } from "lucide-react";
 import { channelLabel } from "@/components/ads/format";
 import { AdFunnelLoading, AdFunnelSection } from "@/components/dashboard/ad-funnel";
 import { AdSpendLoading, AdSpendSection } from "@/components/dashboard/ad-spend";
+import { DashboardAutoRefresh } from "@/components/dashboard/auto-refresh";
 import { CampaignsSection } from "@/components/dashboard/campaigns";
 import { DailySection } from "@/components/dashboard/daily";
 import { DashboardInsights, InsightsLoading } from "@/components/dashboard/insights";
@@ -18,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getAdsOverview } from "@/lib/ads/overview";
+import { catchUpDailyAds } from "@/lib/ads/daily-fetch";
 import { syncAppUsersIfStale } from "@/lib/app-users/sync";
 import { getAdFunnels, getMetaRegistered } from "@/lib/dashboard/ad-funnel";
 import { getGrowthSummary } from "@/lib/dashboard/growth";
@@ -79,6 +81,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
   for (const source of [growth, ads, metaRegistered, funnels, social, links]) source?.catch(() => {});
   // Reads new sign-ups after this response, so the next visit has them.
   if (showGrowth) after(() => syncAppUsersIfStale());
+  if (showGrowth && asked.key !== "custom") after(catchUpDailyAds);
 
   if ((await prisma.influencer.count()) === 0) {
     return (
@@ -106,6 +109,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
 
   return (
     <>
+      {showGrowth && asked.key !== "custom" && <DashboardAutoRefresh today={today} />}
       <PageHeader
         title="Dashboard"
         description={
@@ -140,7 +144,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/dridha">[
 
       {funnels && (
         <Suspense fallback={<AdFunnelLoading />}>
-          <AdFunnelSection funnels={funnels} href={`${routes.ads}?platform=overview&${query}`} />
+          <AdFunnelSection funnels={funnels} dates={dates} href={`${routes.ads}?platform=overview&${query}`} />
         </Suspense>
       )}
 

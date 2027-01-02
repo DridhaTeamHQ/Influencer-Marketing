@@ -18,6 +18,7 @@ import {
   PlayUninstallsForm,
   PlayUtmForm,
   ReferralForm,
+  RetentionForm,
 } from "@/components/stores/import-forms";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,11 +27,13 @@ import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { APPLE_CAMPAIGN_CSV_REPORT, APPLE_REFERRER_REPORTS, PLAY_UTM_REPORTS, daysAgo, isoDay } from "@/lib/stores/shared";
 import { PLAY_IMPORT_REPORT, deletionsLeftOut } from "@/lib/stores/stats";
+import { RETENTION_REPORTS } from "@/lib/stores/shared";
 
 const DESCRIPTION = "Numbers the store APIs don’t give. Pick what you want to add.";
 
 /** Everything that can be imported or typed in, in list order. */
 const SECTIONS = {
+  retention: { title: "Day 7 & 15 retention", store: "Play Store", icon: FileSpreadsheetIcon },
   utm: { title: "Play UTM CSV (daily)", store: "Play Store", icon: TagsIcon },
   campaigns: { title: "App Store campaign CSV (daily)", store: "App Store", icon: MegaphoneIcon },
   deletions: { title: "App Store deletions", store: "App Store", icon: Trash2Icon },
@@ -78,7 +81,7 @@ async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">
   const requested = (await searchParams).section;
   const section: Section = typeof requested === "string" && requested in SECTIONS ? (requested as Section) : "utm";
 
-  const [deletions, referrersTo, uninstallsTo, referral, utmSourceTo, utmCampaignTo, campaignsTo] = await Promise.all([
+  const [deletions, referrersTo, uninstallsTo, referral, utmSourceTo, utmCampaignTo, campaignsTo, retention] = await Promise.all([
     deletionsLeftOut(),
     latestDay(APPLE_REFERRER_REPORTS.CSV),
     latestDay(PLAY_IMPORT_REPORT),
@@ -86,12 +89,14 @@ async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">
     latestDay(PLAY_UTM_REPORTS.source),
     latestDay(PLAY_UTM_REPORTS.campaign),
     latestDay(APPLE_CAMPAIGN_CSV_REPORT),
+    prisma.storeStat.findFirst({ where: { store: "GOOGLE_PLAY", report: { in: Object.values(RETENTION_REPORTS) } }, orderBy: { date: "desc" }, select: { date: true } }),
   ]);
   const today = daysAgo(0);
   const utmStatus = (label: string, day: string | null) => `${label} ${day ? `up to ${shortDate(day)}` : "not uploaded"}`;
 
   /** What's saved so far, shown under each row's title. */
   const status: Record<Section, string> = {
+    retention: retention ? `Latest ${shortDate(isoDay(retention.date))}` : "Not imported yet",
     utm: `${utmStatus("Source", utmSourceTo)} · ${utmStatus("Campaign", utmCampaignTo)}`,
     campaigns: campaignsTo ? `Imported up to ${shortDate(campaignsTo)}` : "Not imported yet",
     deletions: deletions ? `${deletions.total} all time, up to ${shortDate(deletions.asOf)}` : "Nothing entered yet",
@@ -213,6 +218,27 @@ async function ImportSections({ searchParams }: Pick<PageProps<"/dridha/import">
               </li>
             </Steps>
             <AppCampaignForm />
+          </CardContent>
+        </Card>
+      )}
+
+      {section === "retention" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Play Store · Day 7 and Day 15 retention</CardTitle>
+            <CardDescription>Upload one metric per file. Count devices on the day they returned.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Steps>
+              <li>In Play Console → Statistics, choose <B>7-day device retention</B>.</li>
+              <li>Select <B>Per interval, Daily</B> and include all countries and regions.</li>
+              <li>Choose <B>Export report</B> and upload the CSV. Include only this metric.</li>
+            </Steps>
+            <p className="text-sm text-muted-foreground">
+              For <B>Day 15</B>, use a separate CSV with the header <B>Date,Day 15 devices</B> and one row per return date (YYYY-MM-DD).
+              Count devices that opened the app exactly 15 days after first open. Play Console’s Day 14 export measures a different day.
+            </p>
+            <RetentionForm />
           </CardContent>
         </Card>
       )}

@@ -12,6 +12,7 @@ import {
   importPlayUninstalls,
   importPlayUtm,
   importReferralCodes,
+  importRetention,
   saveAppleDeletions,
   type ImportState,
 } from "@/lib/stores/actions";
@@ -32,6 +33,16 @@ function useImport(action: Action, title: string, reset = true) {
   }, {});
   const error = state.ok === false && state.message ? [{ message: state.message }] : undefined;
   return { form, formAction, pending, error, state };
+}
+
+export function RetentionForm() {
+  const { form, formAction, pending, error } = useImport(importRetention, "Retention saved");
+  return (
+    <form ref={form} action={formAction} className="space-y-4">
+      <CsvField id="retention" error={error} description="Uploading the same store and date replaces its previous counts." />
+      <SubmitButton pending={pending}>Import retention</SubmitButton>
+    </form>
+  );
 }
 
 function SubmitButton({ pending, children }: { pending: boolean; children: React.ReactNode }) {

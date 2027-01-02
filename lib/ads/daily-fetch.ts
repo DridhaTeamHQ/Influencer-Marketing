@@ -1,5 +1,5 @@
 import { metaAdsAccountId } from "@/lib/ads/meta-ads-api";
-import { readMetaAdsSyncState, syncMetaAds } from "@/lib/ads/meta-ads-sync";
+import { metaAdsMissingEnv, readMetaAdsSyncState, syncMetaAds } from "@/lib/ads/meta-ads-sync";
 import { loadMetaInstallSpend } from "@/lib/ads/overview";
 import { invalidate } from "@/lib/cache";
 import { ADS_RANGE_OPTIONS, parseStoreRange } from "@/lib/stores/range";
@@ -7,6 +7,16 @@ import { indiaToday } from "@/lib/stores/shared";
 
 /** A sync takes about 10 seconds; one that stopped halfway frees itself after three minutes. */
 const PATIENCE = 150_000;
+
+/** Cover local development and missed cron runs without using a manual fetch. */
+export async function catchUpDailyAds() {
+  const today = indiaToday();
+  if (metaAdsMissingEnv().length || Date.now() < Date.parse(`${today}T09:00:00+05:30`)) return;
+  const state = await readMetaAdsSyncState(metaAdsAccountId());
+  const saved = state.coverage.overview?.savedAt;
+  if (state.dailyDay === today || (saved && Date.parse(saved) >= Date.parse(`${today}T00:00:00+05:30`))) return;
+  await dailyAdsFetch();
+}
 
 /**
  * The day's automatic "Fetch now" (9 AM in India) for Meta and Google: Google's saved copies count as

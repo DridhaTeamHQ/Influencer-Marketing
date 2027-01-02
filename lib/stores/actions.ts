@@ -16,12 +16,14 @@ import {
   parseDailyCountCsv,
   parsePlayUtmCsv,
   parseReferralCodesCsv,
+  parseRetentionCsv,
   type ParsedAppCampaigns,
   type ParsedPlayUtm,
   type PlayUtmKind,
 } from "@/lib/stores/store-import";
 import { runSync } from "@/lib/stores/sync";
 import { invalidate } from "@/lib/cache";
+import { RETENTION_REPORTS } from "@/lib/stores/shared";
 
 /** Every action below belongs to the App Stores section. */
 const requireStoreAccess = () => requireSection("stores");
@@ -45,6 +47,26 @@ export async function syncStoreNow(stores: AppStore[], path: string) {
 export type ImportState = { ok?: boolean; message?: string };
 
 const MAX_BYTES = 2 * 1024 * 1024;
+
+export async function importRetention(_prev: ImportState, formData: FormData): Promise<ImportState> {
+  await requireStoreAccess();
+  const file = formData.get("file");
+  if (!(file instanceof File) || !file.size || file.size > MAX_BYTES) return { ok: false, message: "Choose a CSV up to 2 MB." };
+  try {
+    const { day, days } = parseRetentionCsv(decodeCsv(new Uint8Array(await file.arrayBuffer())));
+    const report = RETENTION_REPORTS[day];
+    const data = days.map((r) => ({ ...r, date: dbDate(r.date), store: "GOOGLE_PLAY" as const, report, split: "TOTAL" as const }));
+    await prisma.$transaction([
+      prisma.storeStat.deleteMany({ where: { store: "GOOGLE_PLAY", report, date: { in: data.map((r) => r.date) } } }),
+      prisma.storeStat.createMany({ data }),
+    ]);
+    revalidatePath(routes.dashboard);
+    revalidatePath(routes.storesImport);
+    return { ok: true, message: `Imported ${days.length} days of Play Store Day ${day} retention.` };
+  } catch (error) {
+    return { ok: false, message: errorMessage(error) };
+  }
+}
 
 /**
  * Imports a Play Console "Users lost" export as daily uninstalls. Days in the file replace

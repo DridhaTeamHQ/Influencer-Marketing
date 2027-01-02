@@ -1,4 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CostInfo } from "@/components/app-users/cost-info";
 import type { ComparisonTotals, InstallsComparison } from "@/lib/app-users/comparison";
 
 export const shortDate = (day: string, withYear: boolean) =>
@@ -97,6 +98,7 @@ export function DailyTable({
             {/* No percentage when the sources cover different days: it would compare unlike with unlike. */}
             <NumberCells
               d={totals}
+              costDays={days}
               showUnknown={showUnknown}
               showReferred={showReferred}
               rate={same?.days === days.length}
@@ -159,14 +161,55 @@ function explained(d: ComparisonTotals, { through, date, same }: Gaps) {
   };
 }
 
+const dateRange = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+function CostBreakdown({ days, totals }: Pick<InstallsComparison, "days" | "totals">) {
+  // Daily paidUsers uses the same eligibility rule as the total, including days with zero sign-ups.
+  const included = days.filter((day) => day.paidUsers !== null);
+  if (!included.length || totals.users === null || totals.paidUsers === null) return null;
+  const spend = included.reduce((sum, day) => sum + (day.spend ?? 0), 0);
+  const period = (rows: typeof days) => dateRange.formatRange(new Date(rows[0].date), new Date(rows[rows.length - 1].date));
+  const before = days.filter((day) => day.date < included[0].date).reduce((sum, day) => sum + (day.users ?? 0), 0);
+  const other = totals.users - totals.paidUsers - before;
+  return (
+    <CostInfo>
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 tabular-nums [&_dd]:text-right [&_dd]:font-semibold">
+        <dt>All sign-ups in the selected period</dt><dd>{count(totals.users)}</dd>
+        {before > 0 && <><dt>Before {shortDate(included[0].date, true)}</dt><dd>−{count(before)}</dd></>}
+        {other > 0 && <><dt>Other days without install ad spend</dt><dd>−{count(other)}</dd></>}
+        <dt className="font-semibold">Sign-ups on ad days</dt><dd>{count(totals.paidUsers)}</dd>
+      </dl>
+      <div className="space-y-1 border-y py-2">
+        <p>{period(included)} · {included.length} ad {included.length === 1 ? "day" : "days"}</p>
+        {(["metaSpend", "googleSpend"] as const).map((key) => {
+          const active = included.filter((day) => day[key]);
+          return active.length ? (
+            <p key={key} className="flex justify-between gap-2 text-muted-foreground">
+              <span>{key === "metaSpend" ? "Meta" : "Google"} ({active.length}d)</span>
+              <span>{period(active)}</span>
+            </p>
+          ) : null;
+        })}
+        <p className="pt-1 text-sm font-semibold tabular-nums">{cost(spend)} ÷ {count(totals.paidUsers)} = {cost(totals.costPerUser)}</p>
+      </div>
+      <p className="text-muted-foreground">
+        Only days with install ad spend and available sign-up data count. Each day counts once, even if both platforms ran ads.
+        Sign-ups include organic and referral users.
+      </p>
+    </CostInfo>
+  );
+}
+
 function NumberCells({
   d: row,
+  costDays,
   showUnknown,
   showReferred,
   rate = true,
   gaps,
 }: {
   d: ComparisonTotals;
+  costDays?: InstallsComparison["days"];
   showUnknown: boolean;
   showReferred: boolean;
   rate?: boolean;
@@ -202,7 +245,14 @@ function NumberCells({
       {cell(d.without, showReferred ? "" : EDGE)}
       {cell(d.spend, EDGE, spent)}
       {cell(d.costPerInstall, "font-semibold", cost)}
-      {cell(d.costPerUser, "font-semibold", cost)}
+      {costDays && row.costPerUser !== null ? (
+        <TableCell className="text-right font-semibold tabular-nums">
+          <span className="inline-flex items-center gap-1 align-middle">
+            <CostBreakdown days={costDays} totals={row} />
+            {cost(row.costPerUser)}
+          </span>
+        </TableCell>
+      ) : cell(d.costPerUser, "font-semibold", cost)}
     </>
   );
 }

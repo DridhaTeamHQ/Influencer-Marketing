@@ -86,7 +86,9 @@ export async function AdSpendSection({
                         came without an ad, so the real cost is higher.
                       </p>
                     )}
-                    <p>All users: everyone who registered on days with ads, also without an ad. That’s why it can be lower than the rows above.</p>
+                    <p>
+                      The “All users” row counts {totals.paidUsers === null ? "all sign-ups" : `${count(totals.paidUsers)} sign-ups`} on days with install ad spend, including organic and referral sign-ups.
+                    </p>
                   </div>
                 )}
               </>

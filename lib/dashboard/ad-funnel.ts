@@ -9,8 +9,7 @@ import { ADS_RANGE_OPTIONS, parseStoreRange, type StoreRange } from "@/lib/store
  *
  * - Google Ads only gets installs from our app, no sign-ups. Its registered users are everyone who
  *   joined on its ad days on the phones it advertises on (see adGridOf): the most it can have brought.
- * - Nothing records who opens the app again after 7 or 30 days. The CMS has a last login, but that
- *   only changes when someone signs in again, not when they open the app.
+ * - Store retention spans all channels and is displayed separately from ad-attributed steps.
  */
 export type AdFunnel = {
   key: PlatformKey;
@@ -23,8 +22,6 @@ export type AdFunnel = {
   registered: number | null;
   /** `registered` is the most it can be, not the platform's own count. */
   registeredAtMost: boolean;
-  day7: number | null;
-  day30: number | null;
   spend: number | null;
   costPerInstall: number | null;
   costPerUser: number | null;
@@ -63,8 +60,6 @@ export async function getAdFunnels(
       installs: missing ? null : totals[key],
       registered: missing ? null : total.registered,
       registeredAtMost: key === "google",
-      day7: null,
-      day30: null,
       spend: missing ? null : key === "meta" ? totals.metaSpend : totals.googleSpend,
       costPerInstall: missing ? null : total.costPerInstall,
       costPerUser: missing ? null : total.costPerUser,

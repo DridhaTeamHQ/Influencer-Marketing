@@ -1,5 +1,8 @@
 import type { AppStore, StoreStatSplit } from "@/lib/generated/prisma/enums";
 
+/** uniqueUsers counts returning devices on the date of their session. */
+export const RETENTION_REPORTS = { 7: "day7_devices", 15: "day15_devices" } as const;
+
 /** Names of env vars that are empty. */
 export function missingEnv(names: string[]) {
   return names.filter((name) => !process.env[name]?.trim());

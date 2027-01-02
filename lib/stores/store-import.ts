@@ -68,6 +68,37 @@ function readRows(text: string) {
   });
 }
 
+/** Play reports the return date, not the first-open date. Never add a country to the worldwide total. */
+export function parseRetentionCsv(text: string) {
+  const rows = readRows(text);
+  const index = rows.findIndex(([name]) => /^date$/i.test(name));
+  if (index < 0) throw new Error("Choose a daily Play Console CSV with a Date column.");
+  const header = rows[index];
+  const day = header.length === 2 && /^day 15 devices$/i.test(header[1]) ? 15 : 7;
+  if (day === 7 && /uninstalls|users lost|acquisitions|installs|user retention|\b(?!7\b)\d+[- ]day|day 15|retention rate/i.test(header.join(" "))) {
+    throw new Error("Use a 7-day device retention export or a Date,Day 15 devices CSV.");
+  }
+  const total = header.findIndex((name) => /all countries|all regions|^total\b/i.test(name));
+  const column = total > 0 ? total : header.length === 2 ? 1 : -1;
+  if (column < 0) throw new Error("Export all countries and regions with the total included.");
+  const seen = new Set<string>();
+  const days = [];
+  for (const cells of rows.slice(index + 1)) {
+    const date = parseDay(cells[0]);
+    if (!date) continue;
+    const value = cells[column]?.replace(/,/g, "");
+    if (!value || value === "-") continue;
+    if (!/^\d+$/.test(value) || Number(value) > 2147483647 || seen.has(date) ||
+        !Number.isFinite(Date.parse(date)) || isoDay(new Date(date)) !== date) {
+      throw new Error(`Check the date and device count for ${date}. Include only one row per day.`);
+    }
+    seen.add(date);
+    days.push({ date, uniqueUsers: Number(value) });
+  }
+  if (!days.length) throw new Error("No daily device counts found.");
+  return { day, days } as const;
+}
+
 export function parseDailyCountCsv(text: string): ParsedImport {
   const rows = readRows(text);
 
