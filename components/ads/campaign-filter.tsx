@@ -31,8 +31,3 @@ export function CampaignFilter({ states, children }: { states: (boolean | null |
     </ShowContext>
   );
 }
-
-/** Rows of one campaign, hidden when the filter leaves it out. */
-export function CampaignRows({ active, children }: { active: boolean | null | undefined; children: React.ReactNode }) {
-  return useCampaignShown(active) ? children : null;
-}

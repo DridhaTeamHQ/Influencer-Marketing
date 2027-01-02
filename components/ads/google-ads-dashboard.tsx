@@ -10,7 +10,10 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { BestGoogleCreatives } from "@/components/ads/best-ads";
-import { CampaignFilter, CampaignRows } from "@/components/ads/campaign-filter";
+import { CampaignRow } from "@/components/ads/campaign-row";
+import { GoogleAdRow } from "@/components/ads/campaigns-card";
+import { GroupRow } from "@/components/ads/group-row";
+import { CampaignFilter } from "@/components/ads/campaign-filter";
 import { CampaignKindTabs, type CampaignKind } from "@/components/ads/campaign-kind-tabs";
 import { CampaignStateBadge, stateSummary } from "@/components/ads/campaign-state-badge";
 import { SpendChart } from "@/components/ads/spend-chart";
@@ -31,10 +34,13 @@ import {
   GOOGLE_ADS_SCOPE,
   googleAdsMissingEnv,
   loadGoogleAds,
+  loadGoogleAppAds,
+  type GoogleAppAd,
+  type GoogleGroup,
   type GoogleAdsReport,
   type GoogleBreakdown,
 } from "@/lib/ads/google-ads";
-import { loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
+import { googleGroupStateKey, loadCampaignStates, type CampaignState } from "@/lib/ads/campaign-status";
 import { allAdsFetchAllowance } from "@/lib/ads/fetch-allowance";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { routes } from "@/lib/routes";
@@ -81,9 +87,14 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
   let loaded: Awaited<ReturnType<typeof loadGoogleAds>>;
   // Fetch now syncs Meta and Google together, so both show the same moment.
   const allowance = await allAdsFetchAllowance();
+  let ads: GoogleAppAd[] | null;
   let states: Record<string, CampaignState> | null;
   try {
-    [loaded, { google: states }] = await Promise.all([loadGoogleAds(range), loadCampaignStates()]);
+    [loaded, { google: states }, ads] = await Promise.all([
+      loadGoogleAds(range),
+      loadCampaignStates(),
+      view === "installs" ? loadGoogleAppAds(range).catch(() => null) : [],
+    ]);
   } catch (e) {
     return <SetupNeeded error={errorMessage(e)} />;
   }
@@ -233,11 +244,23 @@ export async function GoogleAdsDashboard({ range, report, view }: { range: Store
             {view === "installs" ? "Install campaigns" : "Clicks campaigns"}
             <span className="text-sm font-normal text-muted-foreground">{stateSummary(list.map((c) => states?.[c.id]))}</span>
           </CardTitle>
-          <CardDescription>{view === "installs" ? "App campaigns" : "Clicks campaigns"} that ran in these dates, most spent first.</CardDescription>
+          <CardDescription>
+            Campaigns with the highest spend appear first. Open a campaign to see its groups.
+            {view === "installs" && (ads === null
+              ? " Google ad details are temporarily unavailable."
+              : " Open an ad group to see the ads and links to available videos and images.")}
+          </CardDescription>
         </CardHeader>
         <CardContent className="px-0">
           <CampaignFilter states={list.map((c) => states?.[c.id]?.active)}>
-            <CampaignsTable campaigns={list} money={money} view={view} states={states} />
+            <CampaignsTable
+              campaigns={list}
+              groups={[...loaded.data.adGroups, ...assetGroups]}
+              ads={ads ?? []}
+              money={money}
+              view={view}
+              states={states}
+            />
           </CampaignFilter>
         </CardContent>
       </Card>
@@ -375,11 +398,15 @@ function GoogleReports({
 }
 
 function CampaignsTable({
+  groups,
+  ads,
   campaigns,
   money,
   view,
   states,
 }: {
+  groups: GoogleGroup[];
+  ads: GoogleAppAd[];
   campaigns: GoogleAdsReport["campaigns"];
   money: Intl.NumberFormat;
   view: CampaignKind;
@@ -389,7 +416,25 @@ function CampaignsTable({
   if (!campaigns.length) {
     return <p className="py-10 text-center text-sm text-muted-foreground">No {view === "installs" ? "install" : "clicks"} campaigns ran in these dates</p>;
   }
+  const byCampaign = Map.groupBy(groups, (g) => g.campaignId);
+  const byGroup = Map.groupBy(ads, (ad) => ad.groupId);
   const fmtMoney = (n: number | null) => (n === null ? "—" : money.format(n));
+  const metrics = (c: Pick<GoogleBreakdown, "cost" | "clicks" | "impressions" | "installs">) => (
+    <>
+      <TableCell className="text-right tabular-nums">{money.format(c.cost)}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatNumber(c.clicks)}</TableCell>
+      <TableCell className="text-right tabular-nums">{pct(ratio(c.clicks, c.impressions))}</TableCell>
+      {view === "installs" ? (
+        <>
+          <TableCell className="text-right tabular-nums">{conv.format(c.installs)}</TableCell>
+          <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.installs))}</TableCell>
+        </>
+      ) : (
+        <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.clicks))}</TableCell>
+      )}
+    </>
+  );
   return (
     <Table>
       <TableHeader>
@@ -411,33 +456,42 @@ function CampaignsTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {campaigns.map((c) => (
-          <CampaignRows key={c.id} active={states?.[c.id]?.active}>
-          <TableRow>
-            <TableCell className="max-w-72 pl-6">
-              <div className="flex items-center gap-2">
-                <span className="truncate font-medium" title={c.name}>
-                  {c.name}
-                </span>
-                <CampaignStateBadge state={states?.[c.id]} />
-              </div>
-            </TableCell>
-            <TableCell className="text-muted-foreground">{CHANNEL_LABELS[c.channel] ?? titleCase(c.channel || "—")}</TableCell>
-            <TableCell className="text-right tabular-nums">{money.format(c.cost)}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatNumber(c.impressions)}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatNumber(c.clicks)}</TableCell>
-            <TableCell className="text-right tabular-nums">{pct(ratio(c.clicks, c.impressions))}</TableCell>
-            {view === "installs" ? (
-              <>
-                <TableCell className="text-right tabular-nums">{conv.format(c.installs)}</TableCell>
-                <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.installs))}</TableCell>
-              </>
-            ) : (
-              <TableCell className="pr-6 text-right tabular-nums">{fmtMoney(ratio(c.cost, c.clicks))}</TableCell>
-            )}
-          </TableRow>
-          </CampaignRows>
-        ))}
+        {campaigns.map((c) => {
+          const children = byCampaign.get(c.id) ?? [];
+          return (
+            <CampaignRow
+              key={c.id}
+              name={c.name}
+              active={states?.[c.id]?.active}
+              groupCount={children.length}
+              groupKind={children[0]?.kind === "assetGroup" ? "asset group" : "ad group"}
+              badge={<CampaignStateBadge state={states?.[c.id]} />}
+              cells={
+                <>
+                  <TableCell className="text-muted-foreground">{CHANNEL_LABELS[c.channel] ?? titleCase(c.channel || "—")}</TableCell>
+                  {metrics(c)}
+                </>
+              }
+            >
+              {children.map((g) => {
+                const key = googleGroupStateKey(g.kind, g.key);
+                const groupAds = g.kind === "adGroup" ? byGroup.get(g.key) ?? [] : [];
+                return (
+                  <GroupRow
+                    key={key}
+                    kind={g.kind === "adGroup" ? "Ad group" : "Asset group"}
+                    name={g.name}
+                    adCount={groupAds.length}
+                    badge={<CampaignStateBadge state={states?.[key]} />}
+                    cells={<><TableCell />{metrics(g)}</>}
+                  >
+                    {groupAds.map((ad) => <GoogleAdRow key={ad.id} ad={ad} />)}
+                  </GroupRow>
+                );
+              })}
+            </CampaignRow>
+          );
+        })}
       </TableBody>
     </Table>
   );

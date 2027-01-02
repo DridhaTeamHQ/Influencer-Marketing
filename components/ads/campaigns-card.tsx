@@ -153,7 +153,7 @@ export function CampaignsCard({
   );
 }
 
-function GoogleAdRow({ ad }: { ad: GoogleAppAd }) {
+export function GoogleAdRow({ ad }: { ad: GoogleAppAd }) {
   return (
     <TableRow>
       <TableCell colSpan={8} className="py-3 pr-6 pl-20 whitespace-normal">

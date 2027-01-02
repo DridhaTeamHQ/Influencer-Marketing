@@ -23,9 +23,9 @@ import { syncStaleStoresLater } from "@/lib/stores/sync";
 export const maxDuration = 180;
 
 const platforms = [
+  { key: "overview", label: "Overview" },
   { key: "meta", label: "Meta Ads" },
   { key: "google", label: "Google Ads" },
-  { key: "overview", label: "Overview" },
 ] as const;
 
 export default function AdsPage({ searchParams }: PageProps<"/dridha/ads">) {
@@ -40,7 +40,7 @@ async function AdsView({ searchParams }: Pick<PageProps<"/dridha/ads">, "searchP
   // Relative date ranges depend on the current day.
   await connection();
   const params = await searchParams;
-  const platform = platforms.find((p) => p.key === params.platform)?.key ?? "meta";
+  const platform = platforms.find((p) => p.key === params.platform)?.key ?? (params.report ? "meta" : "overview");
   // Install or clicks campaigns: kept when switching platform.
   const view = parseCampaignKind(params.view);
   // The ad accounts report in India time, so "today" is India's date.
