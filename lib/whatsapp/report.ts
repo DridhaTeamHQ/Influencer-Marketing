@@ -18,7 +18,7 @@ const line = (label: string, value: string, hint?: string) => `${label}: *${valu
 
 const short = (key: PlatformKey) => (key === "meta" ? "Meta" : "Google");
 
-/** The Spend and Installs cards of the Ads page's Overview tab, with the cost per registered user in place of the cost per install. */
+/** The Spend and Installs cards of the Ads page's Overview tab, with the cost per registered install in place of the cost per install (CPI). */
 function overviewSection({ platforms, included, counted, days }: AdsOverviewData, costPerUser: number | null) {
   const withInstalls = included.flatMap((p) => (p.installs ? [{ ...p, installs: p.installs }] : []));
   // The totals only count days every platform has numbers for.
@@ -41,18 +41,18 @@ function overviewSection({ platforms, included, counted, days }: AdsOverviewData
       line(
         `${short(p.key)} installs`,
         p.installs ? count.format(p.installs.count) : "—",
-        p.missing ?? (p.installs ? `${money(p.installs.costPerInstall)} CPI` : "no install count yet"),
+        p.missing ?? (p.installs ? undefined : "no install count yet"),
       ),
     ),
-    line("Cost per registered user", money(costPerUser)),
+    line("Cost per registered install", money(costPerUser)),
   ].join("\n");
 }
 
 /**
  * The WhatsApp message: the spend and installs cards of the Ads page's Overview tab (install campaigns)
  * for yesterday (India time), the last full day, and then for everything up to and including it. The page
- * says the same when those dates are picked there. The cost per registered user is the Dashboard's overall
- * one: install ad spend over everyone who joined on days with install ads. Impressions, clicks and CTR are left out on purpose.
+ * says the same when those dates are picked there. The cost per registered install is the Dashboard's
+ * "Per app user": install ad spend over everyone who joined on days with install ads. Impressions, clicks and CTR are left out on purpose.
  * Throws when neither platform can be read.
  */
 export async function buildAdsReport() {
@@ -79,7 +79,7 @@ export async function buildAdsReport() {
 
   const [joined, signups] = await Promise.all([
     getInstallsComparison({ from: null, to: yesterday, today, savedOnly: true }).catch((e: unknown) => {
-      console.error("[whatsapp] the cost per registered user failed:", e);
+      console.error("[whatsapp] the cost per registered install failed:", e);
       return null;
     }),
     appUsersSyncStatus(),
