@@ -131,17 +131,20 @@ export async function getInstallsComparison({
   from,
   to,
   today,
+  savedOnly = false,
 }: {
   from: string | null;
   to: string;
   today: string;
+  /** Never asks Meta: only what its last sync saved. */
+  savedOnly?: boolean;
 }): Promise<InstallsComparison> {
   const [play, apple, ads, signups] = await Promise.all([
     getStoreDownloadDays("GOOGLE_PLAY"),
     getStoreDownloadDays("APP_STORE"),
     // Always the Ads Overview's own "All data" range: same numbers as that page, and one cached
     // copy for every range here, instead of asking Meta and Google again for each.
-    getAdsOverview(parseStoreRange({}, today, ADS_RANGE_OPTIONS), (channel) => channel),
+    getAdsOverview(parseStoreRange({}, today, ADS_RANGE_OPTIONS), (channel) => channel, { savedOnly }),
     getAppUserStats({ from: null, to }),
   ]);
   const adsByDay = new Map(ads.days.map((d) => [d.date, d]));

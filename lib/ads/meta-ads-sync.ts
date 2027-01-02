@@ -20,8 +20,6 @@ const MANUAL_LIMIT = 2;
 const RECENT_DAYS = 7;
 const HISTORY_DAYS = 365;
 const LEASE_MS = 180_000;
-/** The hour in India of the day's automatic fetch; vercel.json runs it then (03:30 UTC). */
-const DAILY_FETCH_HOUR = 9;
 
 type Coverage = MetaAdsDates & { savedAt: string };
 type SyncState = {
@@ -31,6 +29,8 @@ type SyncState = {
   campaignReach?: Record<string, Record<string, Pick<MetaAdsRow, "reach">>>;
   missed?: MetaAdsSeries[];
   error?: string | null;
+  /** The India day of the last automatic fetch. */
+  dailyDay?: string;
   manualDay?: string;
   /** Manual syncs on manualDay; missing on states saved when only one was allowed. */
   manualCount?: number;
@@ -123,12 +123,6 @@ function withSyncLock<T>(accountId: string, work: (tx: Prisma.TransactionClient,
   }, { timeout: 30_000 });
 }
 
-/** The saved numbers must be from after this: today's automatic fetch, or before that hour the start of the day. */
-function dailyFetchTime() {
-  const at = (hour: number) => Date.parse(`${indiaToday()}T${String(hour).padStart(2, "0")}:00:00+05:30`);
-  return at(DAILY_FETCH_HOUR) <= Date.now() ? at(DAILY_FETCH_HOUR) : at(0);
-}
-
 function claimSync(accountId: string, trigger: "daily" | "manual") {
   return withSyncLock(accountId, async (tx, key, state) => {
     // The ad account reports in India time; "yesterday" must be India's yesterday.
@@ -136,12 +130,16 @@ function claimSync(accountId: string, trigger: "daily" | "manual") {
     const allowance = metaAdsSyncAllowance(state);
     if (allowance.blocked) return { message: allowance.blocked };
     const savedAt = state.coverage.overview?.savedAt;
-    if (trigger === "daily" && savedAt && Date.parse(savedAt) >= dailyFetchTime()) return { message: "Today's Meta Ads fetch is already in." };
+    // One automatic fetch a day, also when it fails, and none after a "Fetch now" that day: yesterday is complete by then.
+    if (trigger === "daily" && (state.dailyDay === day || (savedAt && Date.parse(savedAt) >= Date.parse(`${day}T00:00:00+05:30`)))) {
+      return { message: "Meta Ads was already fetched today." };
+    }
     if (trigger === "manual" && !allowance.left) return { message: `Meta Ads was already fetched ${MANUAL_LIMIT} times today.` };
 
     const id = randomUUID();
     const next = {
       ...state,
+      dailyDay: trigger === "daily" ? day : state.dailyDay,
       manualDay: trigger === "manual" ? day : state.manualDay,
       manualCount: trigger === "manual" ? (state.manualDay === day ? (state.manualCount ?? 1) : 0) + 1 : state.manualCount,
       run: { id, expiresAt: Date.now() + LEASE_MS },

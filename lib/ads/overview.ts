@@ -137,14 +137,14 @@ const INSTALL_OBJECTIVES = new Set(["OUTCOME_APP_PROMOTION", "APP_INSTALLS", "MO
  * Each campaign's objective, saved once: an objective can't change after a campaign is made, so Meta
  * is only asked about campaigns it hasn't been asked about. Missing ones stay unknown.
  */
-async function metaObjectives(accountId: string, ids: string[]) {
+async function metaObjectives(accountId: string, ids: string[], savedOnly = false) {
   const key = `ads-campaign-objectives:${accountId}`;
   const where = { platform_key: { platform: META_ADS_PLATFORM, key } } as const;
   const row = await prisma.socialSnapshot.findUnique({ where, select: { data: true } });
   const saved = { ...((row?.data as Record<string, string> | null) ?? {}) };
   const missing = ids.filter((id) => !saved[id]);
   const token = process.env.META_ADS_ACCESS_TOKEN?.trim();
-  if (!missing.length || !token) return saved;
+  if (savedOnly || !missing.length || !token) return saved;
 
   const client = createMetaAdsClient(accountId, token);
   let found = 0;
@@ -170,7 +170,7 @@ async function metaObjectives(accountId: string, ids: string[]) {
  * Meta spend per day on campaigns that count installs (App-install campaigns), for each day the
  * campaign report covers, plus the campaigns left out and their spend.
  */
-async function readMetaInstallSpend(range: StoreRange) {
+async function readMetaInstallSpend(range: StoreRange, savedOnly = false) {
   const accountId = metaAdsAccountId();
   const state = await readMetaAdsSyncState(accountId);
   const coverage = state.coverage.campaigns;
@@ -179,7 +179,7 @@ async function readMetaInstallSpend(range: StoreRange) {
   }
   const rows = await readMetaAdsDays(accountId, "campaigns", range);
   const ids = [...new Set(rows.map((r) => r.campaign_id).filter((id): id is string => Boolean(id)))];
-  const objectives = await metaObjectives(accountId, ids);
+  const objectives = await metaObjectives(accountId, ids, savedOnly);
   const counts = (id: string | undefined) => !id || !objectives[id] || INSTALL_OBJECTIVES.has(objectives[id]);
 
   const byDay = new Map<string, number>();
@@ -406,7 +406,7 @@ export const loadMetaAdSets = cached("ads-overview:metaAdSets:v1", readMetaAdSet
 // Cached in Redis; see lib/cache.ts.
 export const loadMetaInstallDays = cached("ads-overview:metaInstallDays", readMetaInstallDays, { tags: ["ads"], ttl: ADS_TTL });
 
-async function metaSummary(range: StoreRange, withGroups: boolean): Promise<PlatformSummary> {
+async function metaSummary(range: StoreRange, withGroups: boolean, savedOnly: boolean): Promise<PlatformSummary> {
   const label = "Meta Ads";
   if (metaAdsMissingEnv().length) return empty("meta", label, "Not connected");
   let loaded: Awaited<ReturnType<typeof loadMetaAds>>;
@@ -416,10 +416,10 @@ async function metaSummary(range: StoreRange, withGroups: boolean): Promise<Plat
   let adSets: Awaited<ReturnType<typeof loadMetaAdSets>>;
   try {
     [loaded, installDays, installSpend, campaignInstalls, adSets] = await Promise.all([
-      loadMetaAds(range),
+      savedOnly ? loadMetaAds(range, true) : loadMetaAds(range),
       loadMetaInstallDays(range),
-      loadMetaInstallSpend(range),
-      loadMetaCampaignInstalls(range),
+      savedOnly ? loadMetaInstallSpend(range, true) : loadMetaInstallSpend(range),
+      savedOnly ? null : loadMetaCampaignInstalls(range),
       withGroups ? loadMetaAdSets(range).catch(() => null) : null,
     ]);
   } catch (e) {
@@ -572,13 +572,20 @@ const addTotals = (list: Totals[]): Totals =>
     clicks: 0,
   });
 
-/** `withGroups`: also the ad sets inside Meta's campaigns, which can take one more call to Meta. */
+/**
+ * `withGroups`: also the ad sets inside Meta's campaigns, which can take one more call to Meta.
+ * `savedOnly`: never asks Meta, only what its last sync saved; campaigns then have no state or installs.
+ */
 export async function getAdsOverview(
   range: StoreRange,
   channelLabel: (channel: string) => string,
-  { withGroups = false }: { withGroups?: boolean } = {},
+  { withGroups = false, savedOnly = false }: { withGroups?: boolean; savedOnly?: boolean } = {},
 ): Promise<AdsOverviewData> {
-  const [meta, google, states] = await Promise.all([metaSummary(range, withGroups), googleSummary(range, channelLabel), loadCampaignStates()]);
+  const [meta, google, states] = await Promise.all([
+    metaSummary(range, withGroups, savedOnly),
+    googleSummary(range, channelLabel),
+    savedOnly ? { meta: null, google: null } : loadCampaignStates(),
+  ]);
   const platforms = [meta, google];
   const included = platforms.filter((p) => !p.missing);
   const dayOf = (key: PlatformKey, date: string) => included.find((p) => p.key === key)?.days.get(date) ?? null;

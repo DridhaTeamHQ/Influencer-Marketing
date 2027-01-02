@@ -68,8 +68,8 @@ type SyncState = Awaited<ReturnType<typeof readMetaAdsSyncState>>;
  * Reach and frequency for each window: the sync's pre-fetched ones, else fetched from Meta now
  * (picked dates) and saved. Single days need neither; their daily row already has reach.
  */
-async function exactFor(accountId: string, state: SyncState, windows: MetaAdsDates[]) {
-  const needed = windows.filter((w) => w.from !== w.to && !state.exact?.[metaAdsWindowKey(w)]);
+async function exactFor(accountId: string, state: SyncState, windows: MetaAdsDates[], savedOnly = false) {
+  const needed = savedOnly ? [] : windows.filter((w) => w.from !== w.to && !state.exact?.[metaAdsWindowKey(w)]);
   const picked = await loadMetaAdsExactWindows(accountId, needed, state);
   return (window: MetaAdsDates) => {
     const key = metaAdsWindowKey(window);
@@ -134,7 +134,8 @@ async function legacyReport<T>(accountId: string, range: StoreRange, suffix = ""
 }
 
 /** Dashboard reads use saved rows. Meta is only called by the sync, and once per new picked window for reach. */
-async function readLoadMetaAds(range: StoreRange) {
+/** `savedOnly`: never asks Meta; reach and frequency of dates it hasn't saved stay unknown. */
+async function readLoadMetaAds(range: StoreRange, savedOnly = false) {
   const accountId = metaAdsAccountId();
   const state = await syncState(accountId);
   const allowance = metaAdsSyncAllowance(state);
@@ -163,7 +164,7 @@ async function readLoadMetaAds(range: StoreRange) {
   const byDay = new Map(rows.map((row) => [row.date_start, row]));
   const partial = !includes(coverage, range);
   const campaignsPartial = !campaignCoverage || !includes(campaignCoverage, range) || Boolean(state.missed?.includes("campaigns"));
-  const exact = await exactFor(accountId, state, [...(partial ? [] : [range]), ...(hasPrevious ? [previous] : [])]);
+  const exact = await exactFor(accountId, state, [...(partial ? [] : [range]), ...(hasPrevious ? [previous] : [])], savedOnly);
   const campaignReach = campaignsPartial ? undefined : exact(range).campaignReach;
 
   const data: Overview = {

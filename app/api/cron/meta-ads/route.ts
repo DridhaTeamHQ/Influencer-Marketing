@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 
   const result = await dailyAdsFetch();
   // Loading the page's own dates now reads Google too, and the first visitor doesn't wait for it.
-  const google = await getAdsOverview(parseStoreRange({}, indiaToday(), ADS_RANGE_OPTIONS), (channel) => channel).then(
+  const google = await getAdsOverview(parseStoreRange({}, indiaToday(), ADS_RANGE_OPTIONS), (channel) => channel, { savedOnly: true }).then(
     ({ platforms }) => platforms.find((p) => p.key === "google")?.missing ?? "read",
     errorMessage,
   );
